@@ -39,25 +39,20 @@
         </div>
         <div class="header-actions no-print">
           <span class="sync-badge sync-local" id="sync-status" title="Trạng thái đồng bộ dữ liệu">○ Lưu cục bộ</span>
-          <button class="btn btn-outline btn-sm" id="btn-export-json" title="Sao lưu dữ liệu ra file JSON">
-            <span class="btn-icon">↓</span> Xuất JSON
-          </button>
-          <label class="btn btn-outline btn-sm file-btn" title="Nhập dữ liệu từ file JSON backup">
-            <span class="btn-icon">↑</span> Nhập JSON
-            <input type="file" id="input-import-json" accept="application/json,.json" hidden />
-          </label>
-          <button class="btn btn-outline btn-sm" id="btn-print" title="In hoặc lưu PDF">
-            <span class="btn-icon">⎙</span> In / PDF
-          </button>
           <button class="btn btn-gold btn-sm" id="btn-settings" title="Chỉnh sửa ngày cưới, ngân sách, số bàn">
             <span class="btn-icon">⚙</span> Cài đặt
           </button>
-          <button class="btn btn-ghost btn-sm" id="btn-reset" title="Khôi phục dữ liệu mặc định ban đầu">
-            Khôi phục
-          </button>
-          <button class="btn btn-ghost btn-sm hidden" id="btn-logout" title="Đăng xuất">
-            Đăng xuất
-          </button>
+          <div class="more-menu-wrap" id="more-menu-wrap">
+            <button class="btn btn-outline btn-sm" id="btn-more-menu" type="button" aria-expanded="false" title="Thêm tùy chọn">⋯</button>
+            <div class="more-menu-dropdown hidden" id="more-menu-dropdown">
+              <button class="more-menu-item" id="btn-export-json" type="button">↓ Xuất file sao lưu (JSON)</button>
+              <label class="more-menu-item file-btn">↑ Nhập file sao lưu (JSON)<input type="file" id="input-import-json" accept="application/json,.json" hidden /></label>
+              <button class="more-menu-item" id="btn-print" type="button">⎙ In / Lưu PDF</button>
+              <div class="more-menu-sep"></div>
+              <button class="more-menu-item" id="btn-reset" type="button">↺ Khôi phục mặc định</button>
+              <button class="more-menu-item danger hidden" id="btn-logout" type="button">Đăng xuất</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -68,25 +63,22 @@
     <!-- MAIN NAVIGATION TABS -->
     <nav class="main-nav no-print" id="main-nav" aria-label="Điều hướng chính">
       <button class="nav-tab active" data-tab="dashboard">
-        <span class="tab-label">Tổng quan &amp; Cảnh báo</span>
+        <span class="tab-label">Tổng quan</span>
         <span class="tab-badge danger" id="badge-alerts">0</span>
       </button>
-      <button class="nav-tab" data-tab="timeline">
-        <span class="tab-label">Bảng Timeline</span>
-      </button>
       <button class="nav-tab" data-tab="phases">
-        <span class="tab-label">Kế hoạch 8 Giai đoạn</span>
+        <span class="tab-label">Công việc</span>
         <span class="tab-badge" id="badge-tasks">0/0</span>
       </button>
       <button class="nav-tab" data-tab="guests">
-        <span class="tab-label">Khách mời &amp; Xếp bàn</span>
+        <span class="tab-label">Khách mời</span>
         <span class="tab-badge" id="badge-guests">74</span>
       </button>
       <button class="nav-tab" data-tab="budget">
-        <span class="tab-label">Ngân sách &amp; Đặt cọc</span>
+        <span class="tab-label">Ngân sách</span>
       </button>
       <button class="nav-tab" data-tab="venues">
-        <span class="tab-label">Nhà hàng, Hợp đồng &amp; Vendors</span>
+        <span class="tab-label">Nhà hàng &amp; HĐ</span>
         <span class="tab-badge warn" id="badge-contract">0/22</span>
       </button>
     </nav>
@@ -102,7 +94,6 @@
     <!-- TAB PANELS -->
     <main class="main-content">
       <section class="tab-panel active" id="panel-dashboard"></section>
-      <section class="tab-panel" id="panel-timeline"></section>
       <section class="tab-panel" id="panel-phases"></section>
       <section class="tab-panel" id="panel-guests"></section>
       <section class="tab-panel" id="panel-budget"></section>

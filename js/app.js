@@ -11,13 +11,13 @@
 
   const ui = {
     activeTab: 'dashboard',
-    activePhase: 'p1',
+    openPhases: new Set(['p1']),
     activeVenueSub: 'contract', // 'contract' | 'vendors' | 'venues-list'
-    timelineView: 'table', // 'table' | 'roadmap'
+    tasksView: 'accordion', // 'accordion' | 'roadmap'
+    taskFilter: { owner: 'all', status: 'all', search: '' },
+    showCharts: false,
     alertFilter: 'all', // 'all' | 'critical' | 'warning' | 'info'
     showAllAlerts: false,
-    phaseFilter: 'all', // 'all' | 'open' | 'critical' | 'done'
-    timelineFilter: { phase: 'all', owner: 'all', status: 'all', onlyCritical: false, search: '' },
     guestFilter: { side: 'all', event: 'all', rsvp: 'all', onlyDup: false, search: '' }
   };
 
@@ -69,8 +69,11 @@
   }
 
   function navigateTo(tab, extra = {}) {
-    ui.activeTab = tab;
-    if (extra.phase) ui.activePhase = extra.phase;
+    ui.activeTab = tab === 'timeline' ? 'phases' : tab;
+    if (extra.phase) {
+      ui.openPhases.add(extra.phase);
+      ui.tasksView = 'accordion';
+    }
     if (extra.venueSub) ui.activeVenueSub = extra.venueSub;
     renderAll();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -114,6 +117,7 @@
         </div>
       `;
     }).join('');
+    document.getElementById('countdown-grid').classList.toggle('hidden', ui.activeTab !== 'dashboard');
 
     // Footer timestamp
     const last = state.updatedAt ? new Date(state.updatedAt).toLocaleString('vi-VN') : '';
@@ -148,7 +152,7 @@
   }
 
   // ========================================================================
-  // TAB 1: DASHBOARD & ALERTS
+  // TAB 1: DASHBOARD (Clean & Focused)
   // ========================================================================
   function renderDashboard(alerts) {
     const state = Store.getState();
@@ -156,390 +160,330 @@
     const doneTasks = state.tasks.filter((t) => t.status === 'done').length;
     const pct = totalTasks ? Math.round((doneTasks / totalTasks) * 100) : 0;
 
-    const critCount = alerts.filter((a) => a.severity === 'critical').length;
-    const warnCount = alerts.filter((a) => a.severity === 'warning').length;
-
+    const critWarnAlerts = alerts.filter((a) => a.severity === 'critical' || a.severity === 'warning');
     const head12 = Alerts.calcGuestHeadcount(state.guests, '12/09');
     const tables12 = Math.ceil(head12 / (Number(state.settings.guestsPerTable) || 10));
 
     const totalEst = state.budget.reduce((s, b) => s + (Number(b.estimated) || 0), 0);
     const totalPaid = state.budget.reduce((s, b) => s + (Number(b.paid) || 0), 0);
 
-    const filteredAlerts = ui.alertFilter === 'all' ? alerts : alerts.filter((a) => a.severity === ui.alertFilter);
-    const alertLimit = 5;
-    const displayedAlerts = ui.showAllAlerts ? filteredAlerts : filteredAlerts.slice(0, alertLimit);
-    const hiddenAlertsCount = Math.max(0, filteredAlerts.length - displayedAlerts.length);
+    const upcomingTasks = state.tasks
+      .filter((t) => t.status !== 'done')
+      .slice()
+      .sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'))
+      .slice(0, 5);
 
-    const phaseBarsHtml = Data.PHASES.map((p) => {
-      const pTasks = state.tasks.filter((t) => t.phaseId === p.id);
-      const pDone = pTasks.filter((t) => t.status === 'done').length;
-      const pPct = pTasks.length ? Math.round((pDone / pTasks.length) * 100) : 0;
-      const pCritOpen = pTasks.filter((t) => t.critical && t.status !== 'done').length;
-      return `
-        <div class="phase-prog-item" data-jump-phase="${p.id}">
-          <div class="phase-prog-top">
-            <div class="phase-prog-name">
-              <span class="mini-ico" style="background:${p.color};">${Charts.getIcon(p.icon, 14)}</span>
-              <span>${esc(p.shortTitle)}</span>
-              ${pCritOpen > 0 ? `<span class="pill pill-critical">${pCritOpen} bắt buộc</span>` : ''}
-            </div>
-            <div class="phase-prog-stat">${pDone}/${pTasks.length} (${pPct}%)</div>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill ${pPct === 100 ? 'success' : ''}" style="width:${pPct}%;${pPct < 100 ? `background:${p.color}` : ''}"></div>
-          </div>
-        </div>
-      `;
-    }).join('');
+    const displayedAlerts = ui.showAllAlerts ? critWarnAlerts : critWarnAlerts.slice(0, 3);
+    const hiddenAlertsCount = Math.max(0, critWarnAlerts.length - displayedAlerts.length);
 
     document.getElementById('panel-dashboard').innerHTML = `
-      <div class="kpi-grid">
-        <div class="kpi-card success">
-          <div class="kpi-label">Tiến độ tổng thể</div>
-          <div class="kpi-value">${pct}%</div>
-          <div class="kpi-sub">${doneTasks}/${totalTasks} đầu việc hoàn thành</div>
+      <div class="summary-strip">
+        <div class="summary-item">
+          <div class="summary-lbl">Tiến độ</div>
+          <div class="summary-val success">${pct}%</div>
+          <div class="summary-sub">${doneTasks}/${totalTasks} việc xong</div>
         </div>
-        <div class="kpi-card danger">
-          <div class="kpi-label">Cảnh báo cần xử lý</div>
-          <div class="kpi-value">${critCount + warnCount}</div>
-          <div class="kpi-sub">${critCount} khẩn cấp · ${warnCount} lưu ý</div>
+        <div class="summary-item">
+          <div class="summary-lbl">Khách mời</div>
+          <div class="summary-val">${state.guests.length}</div>
+          <div class="summary-sub">~${tables12} bàn (12/09)</div>
         </div>
-        <div class="kpi-card bride">
-          <div class="kpi-label">Khách mời (hiện có)</div>
-          <div class="kpi-value">${state.guests.length} <span style="font-size:14px;color:var(--muted)">người</span></div>
-          <div class="kpi-sub">Dự kiến 12/09: ~${tables12} bàn (${head12} chỗ)</div>
+        <div class="summary-item">
+          <div class="summary-lbl">Ngân sách dự kiến</div>
+          <div class="summary-val" style="font-size:18px;">${formatMoney(totalEst)}</div>
+          <div class="summary-sub">Đã chi: ${formatMoney(totalPaid)}</div>
         </div>
-        <div class="kpi-card groom">
-          <div class="kpi-label">Ngân sách dự toán</div>
-          <div class="kpi-value" style="font-size:21px;">${formatMoney(totalEst)}</div>
-          <div class="kpi-sub">Đã chi/cọc: <strong>${formatMoney(totalPaid)}</strong></div>
-        </div>
-      </div>
-
-      ${Charts.renderJourneyTimeline(state)}
-
-      <div class="charts-grid">
-        ${Charts.renderProgressDonut(state)}
-        ${Charts.renderMonthlyBarChart(state)}
-        ${Charts.renderBudgetAndGuestCard(state)}
-      </div>
-
-      <div class="two-col">
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2>Trung tâm Cảnh báo &amp; Lưu ý Thiếu sót</h2>
-              <div class="card-header-sub">Tự động quét chéo giữa Timeline, Nhà thờ, Sân lúa, Ảnh cưới, Thu âm, Khách mời, Ngân sách &amp; Hợp đồng</div>
-            </div>
-            <div class="alerts-filter-row">
-              <button class="btn btn-xs ${ui.alertFilter === 'all' ? 'btn-primary' : 'btn-outline'}" data-alert-filter="all">Tất cả (${alerts.length})</button>
-              <button class="btn btn-xs ${ui.alertFilter === 'critical' ? 'btn-bride' : 'btn-outline'}" data-alert-filter="critical">Khẩn cấp (${critCount})</button>
-              <button class="btn btn-xs ${ui.alertFilter === 'warning' ? 'btn-gold' : 'btn-outline'}" data-alert-filter="warning">Lưu ý (${warnCount})</button>
-            </div>
-          </div>
-          <div class="card-pad">
-            ${filteredAlerts.length === 0 ? `
-              <div class="empty-state"><strong>Không có cảnh báo nào ở mục này!</strong>Mọi thứ đang đi đúng kế hoạch.</div>
-            ` : `
-              <div class="alerts-list">
-                ${displayedAlerts.map((a) => `
-                  <div class="alert-item ${a.severity}">
-                    <div>
-                      <div class="alert-meta">
-                        <span class="pill pill-${a.severity}">${a.severity === 'critical' ? 'Khẩn cấp' : a.severity === 'warning' ? 'Lưu ý' : 'Gợi ý'}</span>
-                        <span class="pill pill-neutral">${esc(a.category)}</span>
-                      </div>
-                      <div class="alert-title">${esc(a.title)}</div>
-                      <div class="alert-desc">${esc(a.desc)}</div>
-                    </div>
-                    <button class="btn btn-outline btn-xs"
-                      data-alert-jump-tab="${a.targetTab}"
-                      data-alert-jump-phase="${a.targetPhase || ''}"
-                      data-alert-jump-sub="${a.targetSub || ''}">${esc(a.actionLabel)} →</button>
-                  </div>
-                `).join('')}
-              </div>
-              ${filteredAlerts.length > alertLimit ? `
-                <div style="text-align:center;margin-top:12px;">
-                  <button class="btn btn-outline btn-sm" id="btn-toggle-alerts">
-                    ${ui.showAllAlerts ? 'Thu gọn danh sách' : `Xem tất cả (${filteredAlerts.length} cảnh báo · ẩn ${hiddenAlertsCount})`}
-                  </button>
-                </div>
-              ` : ''}
-            `}
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2>Tiến độ 8 Giai đoạn</h2>
-              <div class="card-header-sub">Nhấn vào từng giai đoạn để mở checklist chi tiết</div>
-            </div>
-          </div>
-          <div class="card-pad">
-            <div class="phase-progress-list">${phaseBarsHtml}</div>
-          </div>
+        <div class="summary-item">
+          <div class="summary-lbl">Lưu ý cần xử lý</div>
+          <div class="summary-val ${critWarnAlerts.length > 0 ? 'danger' : 'success'}">${critWarnAlerts.length}</div>
+          <div class="summary-sub">${alerts.filter((a) => a.severity === 'critical').length} khẩn cấp</div>
         </div>
       </div>
-    `;
-  }
 
-  // ========================================================================
-  // TAB 2: TIMELINE TABLE + VISUAL ROADMAP
-  // ========================================================================
-  function renderTimeline() {
-    const state = Store.getState();
-    const f = ui.timelineFilter;
-    const phaseMap = Object.fromEntries(Data.PHASES.map((p) => [p.id, p]));
-
-    let items = state.tasks.slice().sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
-    if (f.phase !== 'all') items = items.filter((t) => t.phaseId === f.phase);
-    if (f.owner !== 'all') items = items.filter((t) => t.owner === f.owner);
-    if (f.status !== 'all') items = items.filter((t) => t.status === f.status);
-    if (f.onlyCritical) items = items.filter((t) => t.critical);
-    if (f.search.trim()) {
-      const q = f.search.trim().toLowerCase();
-      items = items.filter((t) => t.title.toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q));
-    }
-
-    const months = ['12/26', '01/27', '02/27 ★', '03/27', '04/27', '05/27', '06/27', '07/27', '08/27', '09/27 ★', '10/27'];
-    const milestoneIdx = [2, 9];
-
-    let bodyHtml = '';
-    if (ui.timelineView === 'roadmap') {
-      bodyHtml = `
-        <div class="roadmap-wrap">
-          <div class="roadmap-grid">
-            <div class="roadmap-header">
-              <div style="font-weight:700;font-size:12px;color:var(--muted);padding:6px 4px;">Giai đoạn (nhấn để mở)</div>
-              ${months.map((m, i) => `<div class="roadmap-month ${milestoneIdx.includes(i) ? 'milestone' : ''}">${m}</div>`).join('')}
-            </div>
-            ${Data.PHASES.map((p) => {
-              const pTasks = state.tasks.filter((t) => t.phaseId === p.id);
-              const pDone = pTasks.filter((t) => t.status === 'done').length;
-              const pct = pTasks.length ? Math.round((pDone / pTasks.length) * 100) : 0;
-              return `
-                <div class="roadmap-row">
-                  <div class="roadmap-label" data-jump-phase="${p.id}">
-                    <span class="phase-ico" style="background:${p.color};">${Charts.getIcon(p.icon, 14)}</span>
-                    <span>${esc(p.shortTitle)} <span style="color:var(--muted);font-weight:400;">(${pct}%)</span></span>
-                  </div>
-                  ${months.map((_, i) => {
-                    const active = i >= p.startMonth && i <= p.endMonth;
-                    const isStart = i === p.startMonth;
-                    const isEnd = i === p.endMonth;
-                    return `<div class="roadmap-cell">${active ? `<div class="roadmap-bar" style="background:${p.color};border-radius:${isStart ? '999px' : '0'} ${isEnd ? '999px' : '0'} ${isEnd ? '999px' : '0'} ${isStart ? '999px' : '0'};">${isStart ? `${pDone}/${pTasks.length}` : ''}</div>` : ''}</div>`;
-                  }).join('')}
-                </div>
-              `;
-            }).join('')}
-          </div>
-          <div style="margin-top:12px;font-size:12px;color:var(--muted);">★ <strong>02/27</strong>: Dạm ngõ &amp; Đám hỏi (Mùng 8 Tết 13/02/2027) · ★ <strong>09/27</strong>: Vu Quy Sân Lúa (04/09) &amp; Nhà thờ + Thiên Ân (12/09)</div>
-        </div>
-      `;
-    } else {
-      bodyHtml = `
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th style="width:36px" class="text-center">Xong</th>
-                <th>Hạn chót</th>
-                <th>Giai đoạn</th>
-                <th>Công việc</th>
-                <th>Phụ trách</th>
-                <th>Trạng thái</th>
-                <th class="text-right no-print">Sửa</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${items.length === 0 ? `<tr><td colspan="7" class="text-center" style="padding:24px;color:var(--muted);">Không tìm thấy công việc phù hợp bộ lọc.</td></tr>` :
-              items.map((t) => {
-                const days = Alerts.daysUntil(t.dueDate);
-                const overdue = t.status !== 'done' && days !== null && days < 0;
-                const phase = phaseMap[t.phaseId];
-                return `
-                  <tr class="${overdue ? 'row-danger' : ''}">
-                    <td class="text-center"><input type="checkbox" class="task-check" data-task-toggle="${t.id}" ${t.status === 'done' ? 'checked' : ''} /></td>
-                    <td class="nowrap">
-                      <strong>${formatDateVN(t.dueDate)}</strong>
-                      ${overdue ? `<div style="font-size:11px;color:var(--danger);font-weight:700;">Quá hạn ${Math.abs(days)} ngày</div>` :
-                        (t.status !== 'done' && days !== null && days <= 14 ? `<div style="font-size:11px;color:var(--warning);font-weight:700;">Còn ${days} ngày</div>` : '')}
-                    </td>
-                    <td class="nowrap"><span class="pill pill-neutral">${esc(phase ? phase.shortTitle : '')}</span></td>
-                    <td>
-                      <div style="font-weight:600;${t.status === 'done' ? 'text-decoration:line-through;color:var(--muted);' : ''}">
-                        ${esc(t.title)}
-                        ${t.critical ? '<span class="pill pill-critical" style="margin-left:5px;">Bắt buộc</span>' : ''}
-                      </div>
-                      ${t.note ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${esc(t.note)}</div>` : ''}
-                    </td>
-                    <td class="nowrap"><span class="pill ${t.owner === 'Cô dâu' || t.owner === 'Nhà gái' ? 'pill-bride' : t.owner === 'Chú rể' || t.owner === 'Nhà trai' ? 'pill-groom' : 'pill-gold'}">${esc(t.owner)}</span></td>
-                    <td class="nowrap">${statusPill(t.status)}</td>
-                    <td class="text-right nowrap no-print">
-                      <button class="btn btn-outline btn-xs" data-task-edit="${t.id}">Sửa</button>
-                    </td>
-                  </tr>
-                `;
-              }).join('')}
-            </tbody>
-          </table>
-        </div>
-      `;
-    }
-
-    document.getElementById('panel-timeline').innerHTML = `
-      <div class="card">
+      <div class="card mb-16">
         <div class="card-header">
           <div>
-            <h2>Bảng Timeline Tổng hợp (12/2026 – 10/2027)</h2>
-            <div class="card-header-sub">Đang hiển thị ${items.length}/${state.tasks.length} công việc theo mốc thời gian</div>
+            <h2>Việc cần làm sắp tới</h2>
+            <div class="card-header-sub">5 đầu việc đến hạn gần nhất — tick để đánh dấu hoàn thành</div>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;" class="no-print">
-            <div class="segmented">
-              <button class="${ui.timelineView === 'table' ? 'active' : ''}" data-tl-view="table">Bảng mốc</button>
-              <button class="${ui.timelineView === 'roadmap' ? 'active' : ''}" data-tl-view="roadmap">Trục tháng</button>
-            </div>
-            <button class="btn btn-gold btn-sm" id="btn-add-task-tl">+ Thêm việc</button>
-          </div>
-        </div>
-        <div class="card-pad" style="padding-bottom:8px;">
-          <div class="toolbar no-print">
-            <input type="search" class="input search-input" id="tl-search" placeholder="Tìm công việc, ghi chú..." value="${esc(f.search)}" />
-            <select class="select" id="tl-phase">
-              <option value="all">Tất cả 8 giai đoạn</option>
-              ${Data.PHASES.map((p) => `<option value="${p.id}" ${f.phase === p.id ? 'selected' : ''}>${esc(p.shortTitle)}</option>`).join('')}
-            </select>
-            <select class="select" id="tl-owner">
-              <option value="all">Tất cả người phụ trách</option>
-              ${Data.OWNERS.map((o) => `<option value="${o}" ${f.owner === o ? 'selected' : ''}>${o}</option>`).join('')}
-            </select>
-            <select class="select" id="tl-status">
-              <option value="all">Mọi trạng thái</option>
-              <option value="todo" ${f.status === 'todo' ? 'selected' : ''}>Chưa làm</option>
-              <option value="doing" ${f.status === 'doing' ? 'selected' : ''}>Đang làm</option>
-              <option value="done" ${f.status === 'done' ? 'selected' : ''}>Đã xong</option>
-            </select>
-            <label class="form-check"><input type="checkbox" id="tl-critical" ${f.onlyCritical ? 'checked' : ''} /> Chỉ việc bắt buộc</label>
-          </div>
-        </div>
-        ${bodyHtml}
-      </div>
-    `;
-  }
-
-  // ========================================================================
-  // TAB 3: 8 PHASES
-  // ========================================================================
-  function renderPhases() {
-    const state = Store.getState();
-    const activePhaseObj = Data.PHASES.find((p) => p.id === ui.activePhase) || Data.PHASES[0];
-    const allPhaseTasks = state.tasks
-      .filter((t) => t.phaseId === activePhaseObj.id)
-      .sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
-    const done = allPhaseTasks.filter((t) => t.status === 'done').length;
-    const openCount = allPhaseTasks.length - done;
-    const critCount = allPhaseTasks.filter((t) => t.critical && t.status !== 'done').length;
-    const pct = allPhaseTasks.length ? Math.round((done / allPhaseTasks.length) * 100) : 0;
-
-    let phaseTasks = allPhaseTasks;
-    if (ui.phaseFilter === 'open') phaseTasks = allPhaseTasks.filter((t) => t.status !== 'done');
-    else if (ui.phaseFilter === 'critical') phaseTasks = allPhaseTasks.filter((t) => t.critical);
-    else if (ui.phaseFilter === 'done') phaseTasks = allPhaseTasks.filter((t) => t.status === 'done');
-
-    const subNavHtml = Data.PHASES.map((p) => {
-      const list = state.tasks.filter((t) => t.phaseId === p.id);
-      const d = list.filter((t) => t.status === 'done').length;
-      return `
-        <button class="sub-tab ${p.id === activePhaseObj.id ? 'active' : ''}" data-phase-tab="${p.id}">
-          ${esc(p.shortTitle)} <span class="mini-count">(${d}/${list.length})</span>
-        </button>
-      `;
-    }).join('');
-
-    let runOfShowHtml = '';
-    if (activePhaseObj.id === 'p7') {
-      runOfShowHtml = `
-        <div class="mt-16">
-          <h3 class="mb-16" style="font-size:18px;">Kịch bản chạy giờ chi tiết cho 3 Ngày Lễ</h3>
-          <div class="ros-grid">
-            ${Data.RUN_OF_SHOW.map((day) => `
-              <div class="ros-card ${day.theme}">
-                <div class="ros-head">
-                  <h4>${esc(day.title)}</h4>
-                  <span>${esc(day.subtitle)}</span>
-                </div>
-                <div class="ros-list">
-                  ${day.items.map((it) => `
-                    <div class="ros-item">
-                      <div class="ros-time">${esc(it.time)}</div>
-                      <div>${esc(it.text)}</div>
-                    </div>
-                  `).join('')}
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      `;
-    }
-
-    document.getElementById('panel-phases').innerHTML = `
-      <div class="sub-nav no-print">${subNavHtml}</div>
-
-      <div class="phase-tip"><strong>Lưu ý quan trọng:</strong> ${esc(activePhaseObj.tip)}</div>
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2>${esc(activePhaseObj.title)}</h2>
-            <div class="card-header-sub">Khung thời gian: <strong>${esc(activePhaseObj.timeframe)}</strong> · Hoàn thành ${done}/${allPhaseTasks.length} (${pct}%)</div>
-          </div>
-          <div class="phase-filter-pills no-print">
-            <button class="btn btn-xs ${ui.phaseFilter === 'all' ? 'btn-primary' : 'btn-outline'}" data-phase-filter="all">Tất cả (${allPhaseTasks.length})</button>
-            <button class="btn btn-xs ${ui.phaseFilter === 'open' ? 'btn-primary' : 'btn-outline'}" data-phase-filter="open">Chưa xong (${openCount})</button>
-            <button class="btn btn-xs ${ui.phaseFilter === 'critical' ? 'btn-bride' : 'btn-outline'}" data-phase-filter="critical">Bắt buộc (${critCount})</button>
-            <button class="btn btn-xs ${ui.phaseFilter === 'done' ? 'btn-primary' : 'btn-outline'}" data-phase-filter="done">Đã xong (${done})</button>
-            <button class="btn btn-gold btn-sm" data-add-task-phase="${activePhaseObj.id}">+ Thêm đầu việc</button>
-          </div>
-        </div>
-        <div style="padding:10px 20px;border-bottom:1px solid var(--border);background:var(--surface-alt);">
-          <div class="progress-track"><div class="progress-fill ${pct === 100 ? 'success' : ''}" style="width:${pct}%;${pct < 100 ? `background:${activePhaseObj.color}` : ''}"></div></div>
+          <button class="btn btn-outline btn-sm no-print" id="btn-jump-tasks">Xem tất cả →</button>
         </div>
         <div class="task-list">
-          ${phaseTasks.length === 0 ? `<div class="empty-state"><strong>Chưa có công việc nào trong giai đoạn này.</strong>Hãy nhấn "+ Thêm đầu việc" để bổ sung.</div>` :
-          phaseTasks.map((t) => {
+          ${upcomingTasks.length === 0 ? `
+            <div class="empty-state"><strong>Tuyệt vời!</strong>Tất cả đầu việc đã hoàn thành.</div>
+          ` : upcomingTasks.map((t) => {
             const days = Alerts.daysUntil(t.dueDate);
-            const overdue = t.status !== 'done' && days !== null && days < 0;
+            const overdue = days !== null && days < 0;
+            const phase = Data.PHASES.find((p) => p.id === t.phaseId);
             return `
-              <div class="task-row ${t.status === 'done' ? 'done' : ''} ${overdue ? 'overdue' : ''}">
-                <input type="checkbox" class="task-check" data-task-toggle="${t.id}" ${t.status === 'done' ? 'checked' : ''} />
+              <div class="task-row ${overdue ? 'overdue' : ''}">
+                <input type="checkbox" class="task-check" data-task-toggle="${t.id}" />
                 <div>
                   <div class="task-title">${esc(t.title)}</div>
                   <div class="task-meta">
                     <span>Hạn: <strong>${formatDateVN(t.dueDate)}</strong></span>
                     ${overdue ? `<span class="pill pill-critical">Quá hạn ${Math.abs(days)} ngày</span>` :
-                      (t.status !== 'done' && days !== null && days <= 14 ? `<span class="pill pill-warning">Còn ${days} ngày</span>` : '')}
+                      (days !== null && days <= 14 ? `<span class="pill pill-warning">Còn ${days} ngày</span>` : '')}
                     ${t.critical ? '<span class="pill pill-critical">Bắt buộc</span>' : ''}
                     <span class="pill ${t.owner === 'Cô dâu' || t.owner === 'Nhà gái' ? 'pill-bride' : t.owner === 'Chú rể' || t.owner === 'Nhà trai' ? 'pill-groom' : 'pill-gold'}">${esc(t.owner)}</span>
-                    ${(t.tags || []).includes('san-lua-risk') ? '<span class="pill pill-warning">Rủi ro mưa sân lúa</span>' : ''}
-                    ${(t.tags || []).includes('pre-wedding') ? '<span class="pill pill-bride">Ảnh cưới</span>' : ''}
-                    ${(t.tags || []).includes('song-walk') ? '<span class="pill pill-info">Thu âm hát</span>' : ''}
+                    ${phase ? `<span class="pill pill-neutral">${esc(phase.shortTitle)}</span>` : ''}
                   </div>
-                  ${t.note ? `<div class="task-note">${esc(t.note)}</div>` : ''}
                 </div>
                 <div class="task-actions no-print">
-                  <button class="btn btn-outline btn-xs" data-task-cycle="${t.id}" title="Chuyển trạng thái">${t.status === 'done' ? 'Đã xong' : t.status === 'doing' ? 'Đang làm' : 'Chưa làm'}</button>
                   <button class="btn btn-outline btn-xs" data-task-edit="${t.id}">Sửa</button>
-                  <button class="btn btn-danger-outline btn-xs" data-task-del="${t.id}">Xóa</button>
                 </div>
               </div>
             `;
           }).join('')}
         </div>
       </div>
-      ${runOfShowHtml}
+
+      ${critWarnAlerts.length > 0 ? `
+        <div class="card mb-16">
+          <div class="card-header">
+            <div>
+              <h2>Lưu ý cần xem (${critWarnAlerts.length})</h2>
+              <div class="card-header-sub">Các nhắc nhở quan trọng tự động phát hiện</div>
+            </div>
+          </div>
+          <div class="card-pad">
+            <div class="alerts-list">
+              ${displayedAlerts.map((a) => `
+                <div class="alert-item ${a.severity}">
+                  <div>
+                    <div class="alert-meta">
+                      <span class="pill pill-${a.severity}">${a.severity === 'critical' ? 'Khẩn cấp' : 'Lưu ý'}</span>
+                      <span class="pill pill-neutral">${esc(a.category)}</span>
+                    </div>
+                    <div class="alert-title">${esc(a.title)}</div>
+                    <div class="alert-desc">${esc(a.desc)}</div>
+                  </div>
+                  <button class="btn btn-outline btn-xs"
+                    data-alert-jump-tab="${a.targetTab}"
+                    data-alert-jump-phase="${a.targetPhase || ''}"
+                    data-alert-jump-sub="${a.targetSub || ''}">${esc(a.actionLabel)} →</button>
+                </div>
+              `).join('')}
+            </div>
+            ${critWarnAlerts.length > 3 ? `
+              <div style="text-align:center;margin-top:12px;">
+                <button class="btn btn-outline btn-sm" id="btn-toggle-alerts">
+                  ${ui.showAllAlerts ? 'Thu gọn' : `Xem thêm ${hiddenAlertsCount} lưu ý khác`}
+                </button>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      ` : ''}
+
+      <button type="button" class="charts-toggle-btn no-print" id="btn-toggle-charts">
+        <span>${ui.showCharts ? '▲ Thu gọn hành trình & biểu đồ' : '▼ Xem hành trình & biểu đồ chi tiết'}</span>
+      </button>
+
+      ${ui.showCharts ? `
+        <div class="mt-16">
+          ${Charts.renderJourneyTimeline(state)}
+          <div class="charts-grid mt-16">
+            ${Charts.renderProgressDonut(state)}
+            ${Charts.renderMonthlyBarChart(state)}
+            ${Charts.renderBudgetAndGuestCard(state)}
+          </div>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  // ========================================================================
+  // TAB 2: UNIFIED TASKS (Accordion by Phase + Monthly Roadmap)
+  // ========================================================================
+  function renderPhases() {
+    const state = Store.getState();
+    const f = ui.taskFilter;
+    const totalTasks = state.tasks.length;
+    const doneTasks = state.tasks.filter((t) => t.status === 'done').length;
+
+    const months = ['12/26', '01/27', '02/27 ★', '03/27', '04/27', '05/27', '06/27', '07/27', '08/27', '09/27 ★', '10/27'];
+    const milestoneIdx = [2, 9];
+
+    const hasActiveFilter = f.owner !== 'all' || f.status !== 'all' || f.search.trim().length > 0;
+
+    let bodyHtml = '';
+    if (ui.tasksView === 'roadmap') {
+      bodyHtml = `
+        <div class="card">
+          <div class="roadmap-wrap">
+            <div class="roadmap-grid">
+              <div class="roadmap-header">
+                <div style="font-weight:700;font-size:12px;color:var(--muted);padding:6px 4px;">Giai đoạn (nhấn để mở)</div>
+                ${months.map((m, i) => `<div class="roadmap-month ${milestoneIdx.includes(i) ? 'milestone' : ''}">${m}</div>`).join('')}
+              </div>
+              ${Data.PHASES.map((p) => {
+                const pTasks = state.tasks.filter((t) => t.phaseId === p.id);
+                const pDone = pTasks.filter((t) => t.status === 'done').length;
+                const pct = pTasks.length ? Math.round((pDone / pTasks.length) * 100) : 0;
+                return `
+                  <div class="roadmap-row">
+                    <div class="roadmap-label" data-jump-phase="${p.id}">
+                      <span class="phase-ico" style="background:${p.color};">${Charts.getIcon(p.icon, 14)}</span>
+                      <span>${esc(p.shortTitle)} <span style="color:var(--muted);font-weight:400;">(${pct}%)</span></span>
+                    </div>
+                    ${months.map((_, i) => {
+                      const active = i >= p.startMonth && i <= p.endMonth;
+                      const isStart = i === p.startMonth;
+                      const isEnd = i === p.endMonth;
+                      return `<div class="roadmap-cell">${active ? `<div class="roadmap-bar" style="background:${p.color};border-radius:${isStart ? '999px' : '0'} ${isEnd ? '999px' : '0'} ${isEnd ? '999px' : '0'} ${isStart ? '999px' : '0'};">${isStart ? `${pDone}/${pTasks.length}` : ''}</div>` : ''}</div>`;
+                    }).join('')}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+            <div style="margin-top:12px;font-size:12px;color:var(--muted);">★ <strong>02/27</strong>: Dạm ngõ &amp; Đám hỏi (13/02/2027) · ★ <strong>09/27</strong>: Vu Quy Sân Lúa (04/09) &amp; Nhà thờ + Thiên Ân (12/09)</div>
+          </div>
+        </div>
+      `;
+    } else {
+      const cardsHtml = Data.PHASES.map((p) => {
+        const allPhaseTasks = state.tasks
+          .filter((t) => t.phaseId === p.id)
+          .sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
+        const pDone = allPhaseTasks.filter((t) => t.status === 'done').length;
+        const pPct = allPhaseTasks.length ? Math.round((pDone / allPhaseTasks.length) * 100) : 0;
+
+        let filtered = allPhaseTasks;
+        if (f.owner !== 'all') filtered = filtered.filter((t) => t.owner === f.owner);
+        if (f.status === 'open') filtered = filtered.filter((t) => t.status !== 'done');
+        else if (f.status === 'critical') filtered = filtered.filter((t) => t.critical);
+        else if (f.status === 'done') filtered = filtered.filter((t) => t.status === 'done');
+        if (f.search.trim()) {
+          const q = f.search.trim().toLowerCase();
+          filtered = filtered.filter((t) => t.title.toLowerCase().includes(q) || (t.note || '').toLowerCase().includes(q));
+        }
+
+        if (hasActiveFilter && filtered.length === 0) return '';
+
+        const isOpen = hasActiveFilter ? filtered.length > 0 : ui.openPhases.has(p.id);
+
+        const rosHtml = p.id === 'p7' ? `
+          <details class="ros-details">
+            <summary>Xem kịch bản chạy giờ 3 Ngày Lễ</summary>
+            <div class="ros-grid mt-12">
+              ${Data.RUN_OF_SHOW.map((day) => `
+                <div class="ros-card ${day.theme}">
+                  <div class="ros-head">
+                    <h4>${esc(day.title)}</h4>
+                    <span>${esc(day.subtitle)}</span>
+                  </div>
+                  <div class="ros-list">
+                    ${day.items.map((it) => `
+                      <div class="ros-item">
+                        <div class="ros-time">${esc(it.time)}</div>
+                        <div>${esc(it.text)}</div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </details>
+        ` : '';
+
+        return `
+          <div class="accordion-phase ${isOpen ? 'open' : ''}">
+            <button type="button" class="accordion-head" data-accordion-toggle="${p.id}">
+              <div class="accordion-head-left">
+                <span class="mini-ico" style="background:${p.color};">${Charts.getIcon(p.icon, 14)}</span>
+                <div>
+                  <div class="accordion-title">${esc(p.shortTitle)}</div>
+                  <div class="accordion-time">${esc(p.timeframe)}</div>
+                </div>
+              </div>
+              <div class="accordion-head-right">
+                <div class="accordion-prog-wrap">
+                  <div class="progress-track"><div class="progress-fill ${pPct === 100 ? 'success' : ''}" style="width:${pPct}%;${pPct < 100 ? `background:${p.color}` : ''}"></div></div>
+                </div>
+                <span class="accordion-count">${pDone}/${allPhaseTasks.length}</span>
+                <span class="accordion-chevron">▾</span>
+              </div>
+            </button>
+            ${isOpen ? `
+              <div class="accordion-body">
+                <div class="accordion-tip-row">
+                  <div class="accordion-tip"><strong>Lưu ý:</strong> ${esc(p.tip)}</div>
+                  <button class="btn btn-outline btn-xs no-print" data-add-task-phase="${p.id}">+ Thêm việc</button>
+                </div>
+                <div class="task-list">
+                  ${filtered.length === 0 ? `<div class="empty-state" style="padding:16px;">Chưa có công việc nào ở giai đoạn này.</div>` :
+                  filtered.map((t) => {
+                    const days = Alerts.daysUntil(t.dueDate);
+                    const overdue = t.status !== 'done' && days !== null && days < 0;
+                    return `
+                      <div class="task-row ${t.status === 'done' ? 'done' : ''} ${overdue ? 'overdue' : ''}">
+                        <input type="checkbox" class="task-check" data-task-toggle="${t.id}" ${t.status === 'done' ? 'checked' : ''} />
+                        <div>
+                          <div class="task-title">${esc(t.title)}</div>
+                          <div class="task-meta">
+                            <span>${formatDateVN(t.dueDate)}</span>
+                            ${overdue ? `<span class="pill pill-critical">Quá hạn ${Math.abs(days)}d</span>` :
+                              (t.status !== 'done' && days !== null && days <= 14 ? `<span class="pill pill-warning">Còn ${days}d</span>` : '')}
+                            ${t.critical ? '<span class="pill pill-critical">Bắt buộc</span>' : ''}
+                            <span class="pill ${t.owner === 'Cô dâu' || t.owner === 'Nhà gái' ? 'pill-bride' : t.owner === 'Chú rể' || t.owner === 'Nhà trai' ? 'pill-groom' : 'pill-gold'}">${esc(t.owner)}</span>
+                          </div>
+                          ${t.note ? `<div class="task-note">${esc(t.note)}</div>` : ''}
+                        </div>
+                        <div class="task-actions no-print">
+                          <button class="btn btn-outline btn-xs" data-task-edit="${t.id}">Sửa</button>
+                          <button class="btn btn-ghost btn-xs" data-task-del="${t.id}" title="Xóa">×</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+                ${rosHtml}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+
+      bodyHtml = cardsHtml
+        ? `<div class="accordion-list">${cardsHtml}</div>`
+        : `<div class="card"><div class="empty-state"><strong>Không tìm thấy công việc phù hợp.</strong>Hãy thử xóa bộ lọc hoặc từ khóa tìm kiếm.</div></div>`;
+    }
+
+    document.getElementById('panel-phases').innerHTML = `
+      <div class="card mb-16">
+        <div class="card-header">
+          <div>
+            <h2>Danh sách Công việc</h2>
+            <div class="card-header-sub">Hoàn thành ${doneTasks}/${totalTasks} đầu việc · Bấm từng giai đoạn để mở chi tiết</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;" class="no-print">
+            <div class="segmented">
+              <button class="${ui.tasksView === 'accordion' ? 'active' : ''}" data-tasks-view="accordion">Theo giai đoạn</button>
+              <button class="${ui.tasksView === 'roadmap' ? 'active' : ''}" data-tasks-view="roadmap">Trục tháng</button>
+            </div>
+            <button class="btn btn-gold btn-sm" id="btn-add-task-main">+ Thêm việc</button>
+          </div>
+        </div>
+        ${ui.tasksView === 'accordion' ? `
+          <div class="card-pad" style="padding-top:12px;padding-bottom:12px;">
+            <div class="toolbar no-print" style="margin-bottom:0;">
+              <input type="search" class="input search-input" id="task-search" placeholder="Tìm công việc..." value="${esc(f.search)}" />
+              <div class="phase-filter-pills">
+                <button class="btn btn-xs ${f.status === 'all' ? 'btn-primary' : 'btn-outline'}" data-task-filter="all">Tất cả</button>
+                <button class="btn btn-xs ${f.status === 'open' ? 'btn-primary' : 'btn-outline'}" data-task-filter="open">Chưa xong</button>
+                <button class="btn btn-xs ${f.status === 'critical' ? 'btn-bride' : 'btn-outline'}" data-task-filter="critical">Bắt buộc</button>
+                <button class="btn btn-xs ${f.status === 'done' ? 'btn-primary' : 'btn-outline'}" data-task-filter="done">Đã xong</button>
+              </div>
+              <select class="select" id="task-owner">
+                <option value="all">Mọi người phụ trách</option>
+                ${Data.OWNERS.map((o) => `<option value="${o}" ${f.owner === o ? 'selected' : ''}>${o}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+      ${bodyHtml}
     `;
   }
 
@@ -964,7 +908,7 @@
     const state = Store.getState();
     const t = taskId ? state.tasks.find((x) => x.id === taskId) : null;
     const isEdit = Boolean(t);
-    const val = t || { phaseId: defaultPhaseId || ui.activePhase || 'p1', title: '', dueDate: '2027-06-01', owner: '2 Bên', status: 'todo', critical: false, note: '', tags: [] };
+    const val = t || { phaseId: defaultPhaseId || 'p1', title: '', dueDate: '2027-06-01', owner: '2 Bên', status: 'todo', critical: false, note: '', tags: [] };
 
     openModal(
       isEdit ? 'Sửa công việc' : 'Thêm công việc mới',
@@ -1336,7 +1280,6 @@
     renderHeader();
     renderNavBadges(alerts);
     renderDashboard(alerts);
-    renderTimeline();
     renderPhases();
     renderGuests();
     renderBudget();
@@ -1347,6 +1290,29 @@
   // EVENT BINDINGS (delegated for clean dynamic rendering)
   // ========================================================================
   function bindEvents() {
+    // More menu dropdown toggle
+    const moreBtn = document.getElementById('btn-more-menu');
+    const moreDrop = document.getElementById('more-menu-dropdown');
+    const closeMoreMenu = () => {
+      if (moreDrop) moreDrop.classList.add('hidden');
+      if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+    };
+    if (moreBtn && moreDrop) {
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isHidden = moreDrop.classList.toggle('hidden');
+        moreBtn.setAttribute('aria-expanded', String(!isHidden));
+      });
+      moreDrop.addEventListener('click', (e) => {
+        if (e.target.closest('.more-menu-item') && !e.target.closest('label.file-btn')) {
+          closeMoreMenu();
+        }
+      });
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#more-menu-wrap')) closeMoreMenu();
+      });
+    }
+
     // Header buttons
     document.getElementById('btn-export-json').addEventListener('click', () => {
       const fn = Store.exportJSON();
@@ -1356,7 +1322,7 @@
       const file = e.target.files[0];
       if (!file) return;
       Store.importJSONFile(file)
-        .then(() => toast('Đã nhập dữ liệu JSON thành công!'))
+        .then(() => { closeMoreMenu(); toast('Đã nhập dữ liệu JSON thành công!'); })
         .catch((err) => toast(err.message, 'danger'));
       e.target.value = '';
     });
@@ -1387,14 +1353,24 @@
     document.querySelector('.main-content').addEventListener('click', (e) => {
       const t = e.target;
 
-      // Alert filter & expand
-      const af = t.closest('[data-alert-filter]');
-      if (af) { ui.alertFilter = af.dataset.alertFilter; ui.showAllAlerts = false; renderAll(); return; }
+      // Alerts expand & Charts toggle & Jump to tasks
       if (t.closest('#btn-toggle-alerts')) { ui.showAllAlerts = !ui.showAllAlerts; renderDashboard(Alerts.evaluate(Store.getState())); return; }
+      if (t.closest('#btn-toggle-charts')) { ui.showCharts = !ui.showCharts; renderDashboard(Alerts.evaluate(Store.getState())); return; }
+      if (t.closest('#btn-jump-tasks')) { navigateTo('phases'); return; }
 
-      // Phase quick filter
-      const pf = t.closest('[data-phase-filter]');
-      if (pf) { ui.phaseFilter = pf.dataset.phaseFilter; renderPhases(); return; }
+      // Task filter pills
+      const tf = t.closest('[data-task-filter]');
+      if (tf) { ui.taskFilter.status = tf.dataset.taskFilter; renderPhases(); return; }
+
+      // Accordion toggle
+      const acc = t.closest('[data-accordion-toggle]');
+      if (acc) {
+        const pid = acc.dataset.accordionToggle;
+        if (ui.openPhases.has(pid)) ui.openPhases.delete(pid);
+        else ui.openPhases.add(pid);
+        renderPhases();
+        return;
+      }
 
       // Jump from alert
       const aj = t.closest('[data-alert-jump-tab]');
@@ -1410,20 +1386,16 @@
       const jp = t.closest('[data-jump-phase]');
       if (jp) { navigateTo('phases', { phase: jp.dataset.jumpPhase }); return; }
 
-      // Phase sub-tab
-      const pt = t.closest('[data-phase-tab]');
-      if (pt) { ui.activePhase = pt.dataset.phaseTab; renderPhases(); return; }
-
       // Venue sub-tab
       const vt = t.closest('[data-venue-sub]');
       if (vt) { ui.activeVenueSub = vt.dataset.venueSub; renderVenues(); return; }
 
-      // Timeline view switch
-      const tlv = t.closest('[data-tl-view]');
-      if (tlv) { ui.timelineView = tlv.dataset.tlView; renderTimeline(); return; }
+      // Tasks view switch (accordion / roadmap)
+      const tv = t.closest('[data-tasks-view]');
+      if (tv) { ui.tasksView = tv.dataset.tasksView; renderPhases(); return; }
 
       // Add buttons
-      if (t.closest('#btn-add-task-tl')) { openTaskModal(null, ui.timelineFilter.phase === 'all' ? 'p1' : ui.timelineFilter.phase); return; }
+      if (t.closest('#btn-add-task-main')) { openTaskModal(null, 'p1'); return; }
       const addTp = t.closest('[data-add-task-phase]');
       if (addTp) { openTaskModal(null, addTp.dataset.addTaskPhase); return; }
       if (t.closest('#btn-add-guest')) { openGuestModal(null); return; }
@@ -1506,11 +1478,8 @@
         return;
       }
 
-      // Timeline filters
-      if (t.id === 'tl-phase') { ui.timelineFilter.phase = t.value; renderTimeline(); return; }
-      if (t.id === 'tl-owner') { ui.timelineFilter.owner = t.value; renderTimeline(); return; }
-      if (t.id === 'tl-status') { ui.timelineFilter.status = t.value; renderTimeline(); return; }
-      if (t.id === 'tl-critical') { ui.timelineFilter.onlyCritical = t.checked; renderTimeline(); return; }
+      // Task filters
+      if (t.id === 'task-owner') { ui.taskFilter.owner = t.value; renderPhases(); return; }
 
       // Guest filters
       if (t.id === 'g-side') { ui.guestFilter.side = t.value; renderGuests(); return; }
@@ -1526,11 +1495,11 @@
         Store.updateContractItem(t.dataset.contractAnswer, { answer: t.value }, false);
         return;
       }
-      if (t.id === 'tl-search') {
-        ui.timelineFilter.search = t.value;
+      if (t.id === 'task-search') {
+        ui.taskFilter.search = t.value;
         const pos = t.selectionStart;
-        renderTimeline();
-        const el = document.getElementById('tl-search');
+        renderPhases();
+        const el = document.getElementById('task-search');
         if (el) { el.focus(); el.setSelectionRange(pos, pos); }
         return;
       }

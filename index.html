@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wedding Planner — Kế Hoạch Đám Cưới 2027</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- HEADER -->
+    <header class="site-header">
+      <div class="header-top">
+        <div class="brand">
+          <div class="brand-kicker">Kế Hoạch Cưới Toàn Diện · Biên Hòa 2027</div>
+          <h1>Wedding Planner</h1>
+          <div class="brand-sub" id="couple-subtitle">Dạm ngõ &amp; Đám hỏi · Vu Quy Sân Lúa · Nhà Thờ &amp; Thiên Ân Palace</div>
+        </div>
+        <div class="header-actions no-print">
+          <span class="sync-badge sync-local" id="sync-status" title="Trạng thái đồng bộ dữ liệu">○ Lưu cục bộ</span>
+          <button class="btn btn-outline btn-sm" id="btn-export-json" title="Sao lưu dữ liệu ra file JSON">
+            <span class="btn-icon">↓</span> Xuất JSON
+          </button>
+          <label class="btn btn-outline btn-sm file-btn" title="Nhập dữ liệu từ file JSON backup">
+            <span class="btn-icon">↑</span> Nhập JSON
+            <input type="file" id="input-import-json" accept="application/json,.json" hidden />
+          </label>
+          <button class="btn btn-outline btn-sm" id="btn-print" title="In hoặc lưu PDF">
+            <span class="btn-icon">⎙</span> In / PDF
+          </button>
+          <button class="btn btn-gold btn-sm" id="btn-settings" title="Chỉnh sửa ngày cưới, ngân sách, số bàn">
+            <span class="btn-icon">⚙</span> Cài đặt
+          </button>
+          <button class="btn btn-ghost btn-sm" id="btn-reset" title="Khôi phục dữ liệu mặc định ban đầu">
+            Khôi phục
+          </button>
+        </div>
+      </div>
+
+      <!-- 3 MILESTONE COUNTDOWNS -->
+      <div class="countdown-grid" id="countdown-grid"></div>
+    </header>
+
+    <!-- MAIN NAVIGATION TABS -->
+    <nav class="main-nav no-print" id="main-nav" aria-label="Điều hướng chính">
+      <button class="nav-tab active" data-tab="dashboard">
+        <span class="tab-label">Tổng quan &amp; Cảnh báo</span>
+        <span class="tab-badge danger" id="badge-alerts">0</span>
+      </button>
+      <button class="nav-tab" data-tab="timeline">
+        <span class="tab-label">Bảng Timeline</span>
+      </button>
+      <button class="nav-tab" data-tab="phases">
+        <span class="tab-label">Kế hoạch 8 Giai đoạn</span>
+        <span class="tab-badge" id="badge-tasks">0/0</span>
+      </button>
+      <button class="nav-tab" data-tab="guests">
+        <span class="tab-label">Khách mời &amp; Xếp bàn</span>
+        <span class="tab-badge" id="badge-guests">74</span>
+      </button>
+      <button class="nav-tab" data-tab="budget">
+        <span class="tab-label">Ngân sách &amp; Đặt cọc</span>
+      </button>
+      <button class="nav-tab" data-tab="venues">
+        <span class="tab-label">Nhà hàng, Hợp đồng &amp; Vendors</span>
+        <span class="tab-badge warn" id="badge-contract">0/22</span>
+      </button>
+    </nav>
+
+    <!-- SAVE STATUS BAR -->
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+    <!-- STORAGE WARNING BANNER (if localStorage unavailable) -->
+    <div class="storage-warning hidden" id="storage-warning">
+      Trình duyệt đang chặn <code>localStorage</code> trên chế độ mở file trực tiếp. Bạn vẫn sử dụng bình thường trong phiên này — hãy nhấn <strong>Xuất JSON</strong> trước khi đóng tab để lưu lại dữ liệu!
+    </div>
+
+    <!-- TAB PANELS -->
+    <main class="main-content">
+      <section class="tab-panel active" id="panel-dashboard"></section>
+      <section class="tab-panel" id="panel-timeline"></section>
+      <section class="tab-panel" id="panel-phases"></section>
+      <section class="tab-panel" id="panel-guests"></section>
+      <section class="tab-panel" id="panel-budget"></section>
+      <section class="tab-panel" id="panel-venues"></section>
+    </main>
+
+    <!-- FOOTER -->
+    <footer class="site-footer">
+      <div>Dữ liệu tự động lưu cục bộ &amp; đồng bộ Cloud (khi đã cấu hình Firebase) · Dùng <strong>Xuất JSON</strong> để sao lưu dự phòng.</div>
+      <div class="footer-meta" id="footer-last-saved"></div>
+    </footer>
+  </div>
+
+  <!-- REUSABLE MODAL -->
+  <div class="modal-backdrop hidden no-print" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-dialog" id="modal-dialog">
+      <div class="modal-header">
+        <h2 id="modal-title">Tiêu đề</h2>
+        <button class="modal-close" id="modal-close" aria-label="Đóng">×</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer" id="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- FIREBASE COMPAT SDK (Firestore realtime shared storage) -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+  <script src="js/firebase-config.js"></script>
+
+  <!-- CLASSIC SCRIPTS (file:// safe, zero build step) -->
+  <script src="js/data.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/alerts.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

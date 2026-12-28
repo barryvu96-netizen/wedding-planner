@@ -1,0 +1,22 @@
+/* ==========================================================================
+   Wedding Planner 2027 — Firebase Configuration
+   Dán thông tin firebaseConfig lấy từ Firebase Console vào bên dưới.
+   Nếu để trống apiKey hoặc projectId, web sẽ tự động chạy chế độ lưu cục bộ
+   (localStorage) mà không bị lỗi.
+   ========================================================================== */
+
+window.FIREBASE_CONFIG = {
+  apiKey: "AIzaSyB83A3iAE67HxAt10hZrHSRMBCIon6_NWA",
+  authDomain: "wedding-5f38a.firebaseapp.com",
+  projectId: "wedding-5f38a",
+  storageBucket: "wedding-5f38a.firebasestorage.app",
+  messagingSenderId: "542875395450",
+  appId: "1:542875395450:web:91818ec62fa526b798e2c3",
+  measurementId: "G-WGYMKH7KYF"
+};
+
+// Đường dẫn lưu dữ liệu dùng chung trên Firestore (khớp với Firestore Rules)
+window.FIREBASE_DOC_PATH = {
+  collection: 'wedding_planner',
+  docId: 'main'
+};

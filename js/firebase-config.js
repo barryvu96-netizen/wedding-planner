@@ -20,3 +20,13 @@ window.FIREBASE_DOC_PATH = {
   collection: 'wedding_planner',
   docId: 'main'
 };
+
+// Đặt true để bắt buộc đăng nhập bằng Google trước khi mở web & đồng bộ Cloud
+window.FIREBASE_REQUIRE_AUTH = true;
+
+// Danh sách Gmail được phép truy cập (chỉ nên điền đúng 2 email của bạn & vợ/chồng)
+// Ví dụ: ['gmail1@gmail.com', 'gmail2@gmail.com']
+window.FIREBASE_ALLOWED_EMAILS = [
+  'barryvu96@gmail.com',
+  'tuyenluong.060598@gmail.com'
+];

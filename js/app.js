@@ -1549,6 +1549,7 @@
     if (!el || !info) return;
     const labels = {
       local: '○ Lưu cục bộ',
+      auth: '🔒 Chưa đăng nhập',
       connecting: '◌ Đang kết nối...',
       syncing: '↻ Đang lưu Cloud...',
       synced: '● Đã đồng bộ Cloud',
@@ -1560,13 +1561,105 @@
     el.title = info.message || label;
   }
 
+  function renderAuthGate(user, errorMsg) {
+    const gate = document.getElementById('auth-gate');
+    const shell = document.querySelector('.app-shell');
+    const logoutBtn = document.getElementById('btn-logout');
+    const errEl = document.getElementById('auth-error');
+    if (!gate || !shell) return;
+
+    if (!Store.isAuthRequired()) {
+      gate.classList.add('hidden');
+      shell.classList.remove('hidden');
+      if (logoutBtn) logoutBtn.classList.add('hidden');
+      return;
+    }
+
+    if (user) {
+      gate.classList.add('hidden');
+      shell.classList.remove('hidden');
+      if (errEl) {
+        errEl.textContent = '';
+        errEl.classList.add('hidden');
+      }
+      if (logoutBtn) {
+        logoutBtn.classList.remove('hidden');
+        logoutBtn.title = user.email ? `Đăng xuất (${user.email})` : 'Đăng xuất';
+      }
+    } else {
+      gate.classList.remove('hidden');
+      shell.classList.add('hidden');
+      if (logoutBtn) logoutBtn.classList.add('hidden');
+      if (errEl) {
+        if (errorMsg) {
+          errEl.textContent = errorMsg;
+          errEl.classList.remove('hidden');
+        } else {
+          errEl.textContent = '';
+          errEl.classList.add('hidden');
+        }
+      }
+    }
+  }
+
+  function bindAuthEvents() {
+    const googleBtn = document.getElementById('btn-google-signin');
+    const errEl = document.getElementById('auth-error');
+    const logoutBtn = document.getElementById('btn-logout');
+
+    if (googleBtn) {
+      const defaultLabel = googleBtn.innerHTML;
+      googleBtn.addEventListener('click', () => {
+        if (errEl) {
+          errEl.textContent = '';
+          errEl.classList.add('hidden');
+        }
+        googleBtn.disabled = true;
+        googleBtn.textContent = 'Đang mở Google...';
+
+        Store.signInWithGoogle()
+          .catch((err) => {
+            const code = err && err.code ? err.code : '';
+            if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+              return;
+            }
+            const map = {
+              'auth/unauthorized-domain': 'Tên miền này chưa được thêm vào Authorized domains trên Firebase.',
+              'auth/network-request-failed': 'Lỗi kết nối mạng. Vui lòng kiểm tra internet.',
+              'auth/operation-not-allowed': 'Chưa bật đăng nhập Google trong Firebase Authentication.'
+            };
+            const msg = map[code] || (err && err.message ? err.message : 'Đăng nhập Google thất bại.');
+            if (errEl) {
+              errEl.textContent = msg;
+              errEl.classList.remove('hidden');
+            }
+          })
+          .finally(() => {
+            googleBtn.disabled = false;
+            googleBtn.innerHTML = defaultLabel;
+          });
+      });
+    }
+
+    if (logoutBtn) {
+      logoutBtn.addEventListener('click', () => {
+        if (confirm('Đăng xuất khỏi Wedding Planner?')) {
+          Store.signOut();
+        }
+      });
+    }
+  }
+
   function init() {
     Store.subscribeSyncStatus(renderSyncStatus);
+    Store.subscribeAuth(renderAuthGate);
     Store.load();
     Store.subscribe(() => renderAll());
     bindEvents();
+    bindAuthEvents();
     renderAll();
     renderSyncStatus(Store.getSyncStatus());
+    renderAuthGate(Store.getAuthUser());
   }
 
   document.addEventListener('DOMContentLoaded', init);

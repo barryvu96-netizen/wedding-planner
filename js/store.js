@@ -9,15 +9,19 @@ window.WeddingStore = (function () {
   let state = null;
   const listeners = [];
 
-  // Cloud sync state (Firebase Firestore)
+  // Cloud sync & auth state (Firebase Auth + Firestore)
   let syncStatus = {
-    status: 'local', // 'local' | 'connecting' | 'syncing' | 'synced' | 'error'
+    status: 'local', // 'local' | 'auth' | 'connecting' | 'syncing' | 'synced' | 'error'
     message: 'Chưa cấu hình Firebase (đang lưu trên trình duyệt)'
   };
   const syncListeners = [];
   let docRef = null;
+  let snapshotUnsub = null;
   let cloudSaveTimer = null;
   let cloudInitialized = false;
+  let authUser = null;
+  let lastAuthError = '';
+  const authListeners = [];
 
   function setSyncStatus(status, message) {
     syncStatus = { status, message: message || '' };
@@ -88,6 +92,111 @@ window.WeddingStore = (function () {
     }, 600);
   }
 
+  function isAuthRequired() {
+    return Boolean(
+      window.FIREBASE_REQUIRE_AUTH &&
+      isFirebaseConfigured() &&
+      typeof window.firebase.auth === 'function'
+    );
+  }
+
+  function getAuthUser() {
+    return authUser;
+  }
+
+  function subscribeAuth(fn) {
+    authListeners.push(fn);
+  }
+
+  function isEmailAllowed(email) {
+    const list = window.FIREBASE_ALLOWED_EMAILS;
+    if (!Array.isArray(list) || list.length === 0) return true;
+    const normalized = String(email || '').trim().toLowerCase();
+    return list.some((item) => String(item || '').trim().toLowerCase() === normalized);
+  }
+
+  function notifyAuth(errorMsg = '') {
+    authListeners.forEach((fn) => fn(authUser, errorMsg));
+  }
+
+  function detachFirestore() {
+    if (cloudSaveTimer !== null) {
+      clearTimeout(cloudSaveTimer);
+      cloudSaveTimer = null;
+    }
+    if (typeof snapshotUnsub === 'function') {
+      snapshotUnsub();
+    }
+    snapshotUnsub = null;
+    docRef = null;
+  }
+
+  function attachFirestore(app) {
+    detachFirestore();
+    const db = app.firestore();
+    const path = window.FIREBASE_DOC_PATH || {};
+    const collection = path.collection || 'wedding_planner';
+    const docId = path.docId || 'main';
+    docRef = db.collection(collection).doc(docId);
+
+    setSyncStatus('connecting', 'Đang kết nối Firebase Cloud...');
+
+    snapshotUnsub = docRef.onSnapshot(
+      (snap) => {
+        if (!snap.exists) {
+          pushToCloud();
+          return;
+        }
+        const data = snap.data();
+        const remoteState = data && data.state;
+
+        // Bỏ qua nếu đang có thay đổi cục bộ chờ đẩy lên
+        if (cloudSaveTimer !== null) return;
+
+        // Bỏ qua echo từ chính tab này để không làm mất focus khi đang gõ
+        if (data && data.clientId === CLIENT_ID && state && data.updatedAt === state.updatedAt) {
+          setSyncStatus('synced', `Đã đồng bộ Cloud lúc ${new Date().toLocaleTimeString('vi-VN')}`);
+          return;
+        }
+
+        if (isValidState(remoteState)) {
+          state = remoteState;
+          saveLocalOnly();
+          setSyncStatus('synced', `Đã đồng bộ từ Cloud lúc ${new Date().toLocaleTimeString('vi-VN')}`);
+          emit();
+        }
+      },
+      (err) => {
+        console.warn('Lỗi lắng nghe Firebase Firestore:', err);
+        setSyncStatus('error', err && err.message ? err.message : 'Mất kết nối Firebase Firestore');
+      }
+    );
+  }
+
+  function signInWithGoogle() {
+    lastAuthError = '';
+    if (!isFirebaseConfigured() || typeof window.firebase.auth !== 'function') {
+      return Promise.reject(new Error('Firebase Auth chưa sẵn sàng.'));
+    }
+    const provider = new window.firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    return window.firebase.auth().signInWithPopup(provider).catch((err) => {
+      if (err && err.code === 'auth/popup-blocked') {
+        return window.firebase.auth().signInWithRedirect(provider);
+      }
+      throw err;
+    });
+  }
+
+  function signOut() {
+    lastAuthError = '';
+    detachFirestore();
+    if (!isFirebaseConfigured() || typeof window.firebase.auth !== 'function') {
+      return Promise.resolve();
+    }
+    return window.firebase.auth().signOut();
+  }
+
   function initCloudSync() {
     if (cloudInitialized) return;
     cloudInitialized = true;
@@ -101,47 +210,41 @@ window.WeddingStore = (function () {
       const app = firebase.apps && firebase.apps.length
         ? firebase.app()
         : firebase.initializeApp(window.FIREBASE_CONFIG);
-      const db = app.firestore();
-      const path = window.FIREBASE_DOC_PATH || {};
-      const collection = path.collection || 'wedding_planner';
-      const docId = path.docId || 'main';
-      docRef = db.collection(collection).doc(docId);
 
-      setSyncStatus('connecting', 'Đang kết nối Firebase Cloud...');
-
-      docRef.onSnapshot(
-        (snap) => {
-          if (!snap.exists) {
-            pushToCloud();
-            return;
+      if (isAuthRequired()) {
+        setSyncStatus('auth', 'Đang kiểm tra đăng nhập...');
+        firebase.auth().onAuthStateChanged((user) => {
+          if (user) {
+            if (!isEmailAllowed(user.email)) {
+              detachFirestore();
+              authUser = null;
+              lastAuthError = `Tài khoản ${user.email || ''} không có trong danh sách được phép truy cập.`;
+              setSyncStatus('auth', 'Tài khoản không có quyền truy cập');
+              notifyAuth(lastAuthError);
+              firebase.auth().signOut();
+              return;
+            }
+            lastAuthError = '';
+            authUser = {
+              email: user.email || '',
+              uid: user.uid,
+              displayName: user.displayName || ''
+            };
+            notifyAuth('');
+            attachFirestore(app);
+          } else {
+            authUser = null;
+            detachFirestore();
+            setSyncStatus('auth', lastAuthError || 'Vui lòng đăng nhập bằng Google để đồng bộ Cloud');
+            notifyAuth(lastAuthError);
           }
-          const data = snap.data();
-          const remoteState = data && data.state;
-
-          // Bỏ qua nếu đang có thay đổi cục bộ chờ đẩy lên
-          if (cloudSaveTimer !== null) return;
-
-          // Bỏ qua echo từ chính tab này để không làm mất focus khi đang gõ
-          if (data && data.clientId === CLIENT_ID && state && data.updatedAt === state.updatedAt) {
-            setSyncStatus('synced', `Đã đồng bộ Cloud lúc ${new Date().toLocaleTimeString('vi-VN')}`);
-            return;
-          }
-
-          if (isValidState(remoteState)) {
-            state = remoteState;
-            saveLocalOnly();
-            setSyncStatus('synced', `Đã đồng bộ từ Cloud lúc ${new Date().toLocaleTimeString('vi-VN')}`);
-            emit();
-          }
-        },
-        (err) => {
-          console.warn('Lỗi lắng nghe Firebase Firestore:', err);
-          setSyncStatus('error', err && err.message ? err.message : 'Mất kết nối Firebase Firestore');
-        }
-      );
+        });
+      } else {
+        attachFirestore(app);
+      }
     } catch (err) {
       console.warn('Không thể khởi tạo Firebase:', err);
-      docRef = null;
+      detachFirestore();
       setSyncStatus('error', err && err.message ? err.message : 'Không thể khởi tạo Firebase');
     }
   }
@@ -359,6 +462,11 @@ window.WeddingStore = (function () {
     getState,
     getSyncStatus,
     subscribeSyncStatus,
+    isAuthRequired,
+    getAuthUser,
+    subscribeAuth,
+    signInWithGoogle,
+    signOut,
     isStorageAvailable,
     resetToDefault,
     exportJSON,

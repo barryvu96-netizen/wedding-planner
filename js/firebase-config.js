@@ -30,3 +30,11 @@ window.FIREBASE_ALLOWED_EMAILS = [
   'barryvu96@gmail.com',
   'tuyenluong.060598@gmail.com'
 ];
+
+// Cấu hình upload file gốc (không nén) lên Google Drive qua Google Apps Script Web App.
+// Bạn có thể dán URL tại đây HOẶC nhập trực tiếp trong nút "Cài đặt" trên web
+// (nhập trong "Cài đặt" sẽ tự động đồng bộ Cloud cho cả 2 máy).
+window.DRIVE_UPLOAD_CONFIG = {
+  scriptUrl: '', // VD: 'https://script.google.com/macros/s/AKfycb.../exec'
+  secret: ''     // Tùy chọn — phải khớp SECRET_TOKEN trong google-apps-script.gs
+};

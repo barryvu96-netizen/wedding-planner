@@ -8,18 +8,107 @@
   const Store = window.WeddingStore;
   const Alerts = window.WeddingAlerts;
   const Charts = window.WeddingCharts;
+  const Media = window.WeddingMedia;
 
   const ui = {
     activeTab: 'dashboard',
     openPhases: new Set(['p1']),
     activeVenueSub: 'contract', // 'contract' | 'vendors' | 'venues-list'
     tasksView: 'accordion', // 'accordion' | 'roadmap'
+    taskSort: 'custom', // 'custom' | 'dueDate'
     taskFilter: { owner: 'all', status: 'all', search: '' },
+    photoFilter: { category: 'all', source: 'all', search: '' },
+    lightbox: { items: [], index: 0 },
     showCharts: false,
     alertFilter: 'all', // 'all' | 'critical' | 'warning' | 'info'
     showAllAlerts: false,
     guestFilter: { side: 'all', event: 'all', rsvp: 'all', onlyDup: false, search: '' }
   };
+
+  let draggedTaskId = null;
+
+  function getOrderedPhases(state) {
+    const order = Array.isArray(state.phaseOrder) && state.phaseOrder.length
+      ? state.phaseOrder
+      : Data.PHASES.map((p) => p.id);
+    const map = new Map(Data.PHASES.map((p) => [p.id, p]));
+    const result = [];
+    order.forEach((id) => {
+      if (map.has(id)) {
+        result.push(map.get(id));
+        map.delete(id);
+      }
+    });
+    map.forEach((p) => result.push(p));
+    return result;
+  }
+
+  function getPhotoCategory(catId) {
+    return (Data.PHOTO_CATEGORIES || []).find((c) => c.id === catId) || { id: 'khac', label: 'Khác', pill: 'pill-neutral' };
+  }
+
+  function getTaskPhotos(state, taskId) {
+    if (!taskId || !Array.isArray(state.photos)) return [];
+    return state.photos.filter((p) => p.taskId === taskId);
+  }
+
+  function stripFileExt(name) {
+    return String(name || 'Ảnh').replace(/\.[^.]+$/, '').trim() || 'Ảnh';
+  }
+
+  function formatDateTimeVN(isoStr) {
+    if (!isoStr) return '—';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('vi-VN');
+  }
+
+  function isUploadableFile(file) {
+    if (!file) return false;
+    if (file.type && (file.type.startsWith('image/') || file.type === 'application/pdf')) return true;
+    return /\.(jpe?g|png|webp|gif|heic|heif|bmp|svg|pdf)$/i.test(String(file.name || ''));
+  }
+
+  function isPhotoItemImage(item) {
+    if (!item) return false;
+    if (Media && typeof Media.isImageMime === 'function') {
+      return Media.isImageMime(item.mimeType, item.fileName || item.title);
+    }
+    return true;
+  }
+
+  function formatFileSize(kb) {
+    const n = Number(kb) || 0;
+    if (!n) return '';
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} MB`;
+    return `${n} KB`;
+  }
+
+  function renderTaskPhotoStrip(taskId, photos) {
+    if (!photos || photos.length === 0) return '';
+    let imgIdx = 0;
+    return `
+      <div class="task-photo-strip no-print">
+        ${photos.map((ph) => {
+          const isImg = isPhotoItemImage(ph);
+          const thumb = Media ? Media.getThumbUrl(ph) : '';
+          const viewUrl = Media ? Media.getViewUrl(ph) : '';
+          if (isImg && thumb) {
+            const curIdx = imgIdx;
+            imgIdx += 1;
+            return `
+              <button type="button" class="task-thumb-btn" data-lightbox-task="${esc(taskId)}" data-lightbox-idx="${curIdx}" title="${esc(ph.title || 'Xem ảnh')}">
+                <img class="task-thumb loaded" src="${esc(thumb)}" referrerpolicy="no-referrer" loading="lazy" alt="${esc(ph.title || '')}" />
+              </button>
+            `;
+          }
+          return `
+            <a class="task-thumb-btn file-badge-tile" href="${esc(viewUrl || '#')}" target="_blank" rel="noopener" title="${esc(ph.title || 'Mở file trên Drive')}">📄</a>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
 
   function esc(str) {
     return String(str == null ? '' : str)
@@ -143,6 +232,9 @@
     badgeC.textContent = `${cDone}/${state.contractChecklist.length}`;
     badgeC.className = 'tab-badge ' + (cDone === state.contractChecklist.length ? '' : 'warn');
 
+    const badgePhotos = document.getElementById('badge-photos');
+    if (badgePhotos) badgePhotos.textContent = Array.isArray(state.photos) ? state.photos.length : 0;
+
     document.querySelectorAll('.nav-tab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === ui.activeTab);
     });
@@ -215,6 +307,7 @@
             const days = Alerts.daysUntil(t.dueDate);
             const overdue = days !== null && days < 0;
             const phase = Data.PHASES.find((p) => p.id === t.phaseId);
+            const taskPhotos = getTaskPhotos(state, t.id);
             return `
               <div class="task-row ${overdue ? 'overdue' : ''}">
                 <input type="checkbox" class="task-check" data-task-toggle="${t.id}" />
@@ -227,9 +320,12 @@
                     ${t.critical ? '<span class="pill pill-critical">Bắt buộc</span>' : ''}
                     <span class="pill ${t.owner === 'Cô dâu' || t.owner === 'Nhà gái' ? 'pill-bride' : t.owner === 'Chú rể' || t.owner === 'Nhà trai' ? 'pill-groom' : 'pill-gold'}">${esc(t.owner)}</span>
                     ${phase ? `<span class="pill pill-neutral">${esc(phase.shortTitle)}</span>` : ''}
+                    ${taskPhotos.length > 0 ? `<span class="pill pill-info">📷 ${taskPhotos.length} ảnh</span>` : ''}
                   </div>
+                  ${renderTaskPhotoStrip(t.id, taskPhotos)}
                 </div>
                 <div class="task-actions no-print">
+                  <button class="btn btn-outline btn-xs" data-task-upload="${t.id}" title="Đính kèm ảnh">+ Ảnh</button>
                   <button class="btn btn-outline btn-xs" data-task-edit="${t.id}">Sửa</button>
                 </div>
               </div>
@@ -301,11 +397,13 @@
     const f = ui.taskFilter;
     const totalTasks = state.tasks.length;
     const doneTasks = state.tasks.filter((t) => t.status === 'done').length;
+    const orderedPhases = getOrderedPhases(state);
 
     const months = ['12/26', '01/27', '02/27 ★', '03/27', '04/27', '05/27', '06/27', '07/27', '08/27', '09/27 ★', '10/27'];
     const milestoneIdx = [2, 9];
 
     const hasActiveFilter = f.owner !== 'all' || f.status !== 'all' || f.search.trim().length > 0;
+    const canReorder = ui.taskSort === 'custom' && !hasActiveFilter;
 
     let bodyHtml = '';
     if (ui.tasksView === 'roadmap') {
@@ -317,7 +415,7 @@
                 <div style="font-weight:700;font-size:12px;color:var(--muted);padding:6px 4px;">Giai đoạn (nhấn để mở)</div>
                 ${months.map((m, i) => `<div class="roadmap-month ${milestoneIdx.includes(i) ? 'milestone' : ''}">${m}</div>`).join('')}
               </div>
-              ${Data.PHASES.map((p) => {
+              ${orderedPhases.map((p) => {
                 const pTasks = state.tasks.filter((t) => t.phaseId === p.id);
                 const pDone = pTasks.filter((t) => t.status === 'done').length;
                 const pct = pTasks.length ? Math.round((pDone / pTasks.length) * 100) : 0;
@@ -342,10 +440,18 @@
         </div>
       `;
     } else {
-      const cardsHtml = Data.PHASES.map((p) => {
+      const cardsHtml = orderedPhases.map((p, phaseIdx) => {
         const allPhaseTasks = state.tasks
           .filter((t) => t.phaseId === p.id)
-          .sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
+          .sort((a, b) => {
+            if (ui.taskSort === 'dueDate') {
+              return String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999'));
+            }
+            const ao = typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Infinity;
+            const bo = typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Infinity;
+            if (ao !== bo) return ao - bo;
+            return String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999'));
+          });
         const pDone = allPhaseTasks.filter((t) => t.status === 'done').length;
         const pPct = allPhaseTasks.length ? Math.round((pDone / allPhaseTasks.length) * 100) : 0;
 
@@ -389,7 +495,7 @@
 
         return `
           <div class="accordion-phase ${isOpen ? 'open' : ''}">
-            <button type="button" class="accordion-head" data-accordion-toggle="${p.id}">
+            <div class="accordion-head" role="button" tabindex="0" data-accordion-toggle="${p.id}">
               <div class="accordion-head-left">
                 <span class="mini-ico" style="background:${p.color};">${Charts.getIcon(p.icon, 14)}</span>
                 <div>
@@ -398,13 +504,17 @@
                 </div>
               </div>
               <div class="accordion-head-right">
+                <div class="reorder-btns no-print">
+                  <button type="button" class="btn-icon-xs" data-phase-move="${p.id}" data-dir="-1" title="Đưa giai đoạn lên" ${phaseIdx === 0 ? 'disabled' : ''}>↑</button>
+                  <button type="button" class="btn-icon-xs" data-phase-move="${p.id}" data-dir="1" title="Đưa giai đoạn xuống" ${phaseIdx === orderedPhases.length - 1 ? 'disabled' : ''}>↓</button>
+                </div>
                 <div class="accordion-prog-wrap">
                   <div class="progress-track"><div class="progress-fill ${pPct === 100 ? 'success' : ''}" style="width:${pPct}%;${pPct < 100 ? `background:${p.color}` : ''}"></div></div>
                 </div>
                 <span class="accordion-count">${pDone}/${allPhaseTasks.length}</span>
                 <span class="accordion-chevron">▾</span>
               </div>
-            </button>
+            </div>
             ${isOpen ? `
               <div class="accordion-body">
                 <div class="accordion-tip-row">
@@ -413,12 +523,16 @@
                 </div>
                 <div class="task-list">
                   ${filtered.length === 0 ? `<div class="empty-state" style="padding:16px;">Chưa có công việc nào ở giai đoạn này.</div>` :
-                  filtered.map((t) => {
+                  filtered.map((t, tIdx) => {
                     const days = Alerts.daysUntil(t.dueDate);
                     const overdue = t.status !== 'done' && days !== null && days < 0;
+                    const taskPhotos = getTaskPhotos(state, t.id);
                     return `
-                      <div class="task-row ${t.status === 'done' ? 'done' : ''} ${overdue ? 'overdue' : ''}">
-                        <input type="checkbox" class="task-check" data-task-toggle="${t.id}" ${t.status === 'done' ? 'checked' : ''} />
+                      <div class="task-row ${canReorder ? 'draggable-row' : ''} ${t.status === 'done' ? 'done' : ''} ${overdue ? 'overdue' : ''}" ${canReorder ? `draggable="true" data-task-drag-id="${t.id}" data-phase-id="${p.id}"` : ''}>
+                        <div class="task-lead">
+                          ${canReorder ? `<span class="drag-handle no-print" title="Kéo thả để đổi thứ tự">⋮⋮</span>` : ''}
+                          <input type="checkbox" class="task-check" data-task-toggle="${t.id}" ${t.status === 'done' ? 'checked' : ''} />
+                        </div>
                         <div>
                           <div class="task-title">${esc(t.title)}</div>
                           <div class="task-meta">
@@ -427,10 +541,19 @@
                               (t.status !== 'done' && days !== null && days <= 14 ? `<span class="pill pill-warning">Còn ${days}d</span>` : '')}
                             ${t.critical ? '<span class="pill pill-critical">Bắt buộc</span>' : ''}
                             <span class="pill ${t.owner === 'Cô dâu' || t.owner === 'Nhà gái' ? 'pill-bride' : t.owner === 'Chú rể' || t.owner === 'Nhà trai' ? 'pill-groom' : 'pill-gold'}">${esc(t.owner)}</span>
+                            ${taskPhotos.length > 0 ? `<span class="pill pill-info">📷 ${taskPhotos.length} ảnh</span>` : ''}
                           </div>
                           ${t.note ? `<div class="task-note">${esc(t.note)}</div>` : ''}
+                          ${renderTaskPhotoStrip(t.id, taskPhotos)}
                         </div>
                         <div class="task-actions no-print">
+                          ${canReorder ? `
+                            <div class="reorder-btns">
+                              <button type="button" class="btn-icon-xs" data-task-move="${t.id}" data-dir="-1" title="Đưa lên" ${tIdx === 0 ? 'disabled' : ''}>↑</button>
+                              <button type="button" class="btn-icon-xs" data-task-move="${t.id}" data-dir="1" title="Đưa xuống" ${tIdx === filtered.length - 1 ? 'disabled' : ''}>↓</button>
+                            </div>
+                          ` : ''}
+                          <button class="btn btn-outline btn-xs" data-task-upload="${t.id}" title="Đính kèm ảnh">+ Ảnh</button>
                           <button class="btn btn-outline btn-xs" data-task-edit="${t.id}">Sửa</button>
                           <button class="btn btn-ghost btn-xs" data-task-del="${t.id}" title="Xóa">×</button>
                         </div>
@@ -455,7 +578,7 @@
         <div class="card-header">
           <div>
             <h2>Danh sách Công việc</h2>
-            <div class="card-header-sub">Hoàn thành ${doneTasks}/${totalTasks} đầu việc · Bấm từng giai đoạn để mở chi tiết</div>
+            <div class="card-header-sub">Hoàn thành ${doneTasks}/${totalTasks} đầu việc · ${canReorder ? 'Kéo thả ⋮⋮ hoặc dùng nút ↑/↓ để sắp xếp thứ tự' : 'Bấm từng giai đoạn để mở chi tiết'}</div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;" class="no-print">
             <div class="segmented">
@@ -478,6 +601,10 @@
               <select class="select" id="task-owner">
                 <option value="all">Mọi người phụ trách</option>
                 ${Data.OWNERS.map((o) => `<option value="${o}" ${f.owner === o ? 'selected' : ''}>${o}</option>`).join('')}
+              </select>
+              <select class="select" id="task-sort" title="Kiểu sắp xếp công việc">
+                <option value="custom" ${ui.taskSort === 'custom' ? 'selected' : ''}>Thứ tự tùy chỉnh (kéo thả)</option>
+                <option value="dueDate" ${ui.taskSort === 'dueDate' ? 'selected' : ''}>Sắp xếp theo hạn chót</option>
               </select>
             </div>
           </div>
@@ -890,6 +1017,150 @@
   }
 
   // ========================================================================
+  // TAB 7: PHOTOS & DOCUMENTS (Khu vực lưu trữ ảnh, biên nhận, hợp đồng)
+  // ========================================================================
+  function getFilteredPhotos(state) {
+    const all = Array.isArray(state.photos) ? state.photos : [];
+    const f = ui.photoFilter;
+    let list = all.slice();
+    if (f.category !== 'all') list = list.filter((p) => p.category === f.category);
+    if (f.source === 'linked') list = list.filter((p) => Boolean(p.taskId));
+    else if (f.source === 'standalone') list = list.filter((p) => !p.taskId);
+    if (f.search.trim()) {
+      const q = f.search.trim().toLowerCase();
+      const taskMap = new Map(state.tasks.map((t) => [t.id, t]));
+      list = list.filter((p) => {
+        const task = p.taskId ? taskMap.get(p.taskId) : null;
+        return (
+          (p.title || '').toLowerCase().includes(q) ||
+          (p.note || '').toLowerCase().includes(q) ||
+          (task && task.title.toLowerCase().includes(q))
+        );
+      });
+    }
+    return list;
+  }
+
+  function renderPhotos() {
+    const panel = document.getElementById('panel-photos');
+    if (!panel) return;
+    const state = Store.getState();
+    const allPhotos = Array.isArray(state.photos) ? state.photos : [];
+    const filtered = getFilteredPhotos(state);
+    const taskMap = new Map(state.tasks.map((t) => [t.id, t]));
+    const f = ui.photoFilter;
+    const driveReady = Media && typeof Media.isConfigured === 'function' ? Media.isConfigured(state.settings) : false;
+
+    const linkedCount = allPhotos.filter((p) => Boolean(p.taskId)).length;
+    const totalKB = allPhotos.reduce((sum, p) => sum + (Number(p.sizeKB) || 0), 0);
+
+    panel.innerHTML = `
+      <div class="card mb-16">
+        <div class="card-header">
+          <div>
+            <h2>Ảnh &amp; Giấy tờ</h2>
+            <div class="card-header-sub">${allPhotos.length} file · ${linkedCount} gắn công việc · Lưu file gốc không nén trên Google Drive${totalKB ? ` (~${formatFileSize(totalKB)})` : ''}</div>
+          </div>
+          <button class="btn btn-gold btn-sm no-print" id="btn-upload-photo">+ Tải file lên</button>
+        </div>
+        <div class="card-pad">
+          ${!driveReady ? `
+            <div class="drive-setup-banner mb-12">
+              <div>
+                <strong>Chưa kết nối Google Drive (Apps Script)</strong>
+                <div style="font-size:12px;margin-top:2px;">Dán URL Web app từ <code>google-apps-script.gs</code> vào nút <strong>Cài đặt</strong> (hoặc <code>js/firebase-config.js</code>) để tải file gốc không nén lên Drive.</div>
+              </div>
+              <button type="button" class="btn btn-outline btn-xs no-print" id="btn-open-drive-settings">Mở Cài đặt</button>
+            </div>
+          ` : ''}
+          <label class="photo-dropzone no-print" id="photo-dropzone">
+            <input type="file" id="photo-dropzone-input" accept="image/*,.pdf" multiple hidden />
+            <div class="photo-dropzone-title">Kéo thả ảnh / PDF vào đây hoặc nhấn để chọn file</div>
+            <div class="photo-dropzone-sub">Biên nhận cọc, hợp đồng PDF, ảnh mẫu trang trí, trang phục... Lưu 100% file gốc lên Google Drive</div>
+          </label>
+          <div class="toolbar no-print mt-12" style="margin-bottom:0;">
+            <input type="search" class="input search-input" id="photo-search" placeholder="Tìm theo tên file, ghi chú, công việc..." value="${esc(f.search)}" />
+            <div class="phase-filter-pills">
+              <button class="btn btn-xs ${f.category === 'all' ? 'btn-primary' : 'btn-outline'}" data-photo-cat="all">Tất cả</button>
+              ${(Data.PHOTO_CATEGORIES || []).map((c) => `
+                <button class="btn btn-xs ${f.category === c.id ? 'btn-primary' : 'btn-outline'}" data-photo-cat="${c.id}">${esc(c.label)}</button>
+              `).join('')}
+            </div>
+            <select class="select" id="photo-source">
+              <option value="all" ${f.source === 'all' ? 'selected' : ''}>Tất cả nguồn</option>
+              <option value="linked" ${f.source === 'linked' ? 'selected' : ''}>Có gắn công việc</option>
+              <option value="standalone" ${f.source === 'standalone' ? 'selected' : ''}>Lưu riêng (không gắn)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      ${allPhotos.length === 0 ? `
+        <div class="card">
+          <div class="empty-state">
+            <strong>Chưa có ảnh hoặc giấy tờ nào</strong>
+            Hãy tải lên biên nhận đặt cọc (ví dụ Thiên Ân Palace), hợp đồng PDF, ảnh ý tưởng decor hoặc đính kèm trực tiếp trong từng công việc.
+            <div style="margin-top:12px;">
+              <button class="btn btn-gold btn-sm" id="btn-upload-photo-empty">+ Tải file đầu tiên</button>
+            </div>
+          </div>
+        </div>
+      ` : filtered.length === 0 ? `
+        <div class="card">
+          <div class="empty-state"><strong>Không tìm thấy file phù hợp bộ lọc.</strong>Hãy thử đổi từ khóa hoặc chọn danh mục "Tất cả".</div>
+        </div>
+      ` : `
+        <div class="photo-grid">
+          ${filtered.map((p, idx) => {
+            const cat = getPhotoCategory(p.category);
+            const task = p.taskId ? taskMap.get(p.taskId) : null;
+            const isImg = isPhotoItemImage(p);
+            const thumb = Media ? Media.getThumbUrl(p) : '';
+            const viewUrl = Media ? Media.getViewUrl(p) : '';
+            return `
+              <div class="photo-card">
+                ${isImg && thumb ? `
+                  <button type="button" class="photo-card-img-wrap" data-lightbox-gallery="${idx}" title="Xem lớn">
+                    <img class="photo-card-img loaded" src="${esc(thumb)}" referrerpolicy="no-referrer" loading="lazy" alt="${esc(p.title)}" />
+                  </button>
+                ` : `
+                  <a class="photo-card-img-wrap file-card-preview" href="${esc(viewUrl || '#')}" target="_blank" rel="noopener" title="Mở trên Google Drive">
+                    <span class="file-card-icon">📄</span>
+                    <span class="file-card-ext">${esc((p.fileName || p.title || 'PDF').split('.').pop().toUpperCase().slice(0, 6))}</span>
+                  </a>
+                `}
+                <div class="photo-card-body">
+                  <div class="photo-card-meta">
+                    <span class="pill ${cat.pill}">${esc(cat.label)}</span>
+                    <span>${formatDateTimeVN(p.createdAt)}${p.sizeKB ? ` · ${formatFileSize(p.sizeKB)}` : ''}</span>
+                  </div>
+                  <div class="photo-card-title">${esc(p.title)}</div>
+                  ${p.note ? `<div class="photo-card-note">${esc(p.note)}</div>` : ''}
+                  ${task ? `
+                    <button type="button" class="photo-task-link" data-jump-phase="${esc(task.phaseId)}" title="Đi tới công việc">
+                      📌 ${esc(task.title)}
+                    </button>
+                  ` : ''}
+                  <div class="photo-card-actions no-print">
+                    ${isImg ? `
+                      <button type="button" class="btn btn-outline btn-xs" data-lightbox-gallery="${idx}">Xem</button>
+                    ` : `
+                      <a class="btn btn-outline btn-xs" href="${esc(viewUrl || '#')}" target="_blank" rel="noopener">Mở</a>
+                    `}
+                    ${viewUrl ? `<a class="btn btn-outline btn-xs" href="${esc(viewUrl)}" target="_blank" rel="noopener" title="Mở file gốc trên Google Drive">Drive ↗</a>` : ''}
+                    <button type="button" class="btn btn-outline btn-xs" data-photo-edit="${esc(p.id)}">Sửa</button>
+                    <button type="button" class="btn btn-danger-outline btn-xs" data-photo-del="${esc(p.id)}">Xóa</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `}
+    `;
+  }
+
+  // ========================================================================
   // MODAL HELPERS
   // ========================================================================
   function openModal(title, bodyHtml, footerHtml, onMount) {
@@ -904,11 +1175,295 @@
     document.getElementById('modal-backdrop').classList.add('hidden');
   }
 
+  function buildTaskOptionsHtml(state, selectedTaskId) {
+    const orderedPhases = getOrderedPhases(state);
+    return `
+      <option value="">— Không gắn công việc (lưu khu vực riêng) —</option>
+      ${orderedPhases.map((p) => {
+        const pTasks = state.tasks.filter((t) => t.phaseId === p.id);
+        if (!pTasks.length) return '';
+        return `
+          <optgroup label="${esc(p.shortTitle)}">
+            ${pTasks.map((t) => `<option value="${esc(t.id)}" ${selectedTaskId === t.id ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}
+          </optgroup>
+        `;
+      }).join('')}
+    `;
+  }
+
+  async function saveUploadedFiles(files, opts = {}) {
+    if (!Media || !files || !files.length) return { count: 0 };
+    const settings = Store.getState().settings;
+    let count = 0;
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i];
+      if (!isUploadableFile(file)) continue;
+      const uploaded = await Media.uploadToDrive(file, settings);
+      const baseTitle = files.length === 1 && opts.title
+        ? opts.title
+        : (opts.title && files.length > 1 ? `${opts.title} (${i + 1})` : stripFileExt(file.name));
+      Store.addPhoto({
+        title: baseTitle,
+        category: opts.category || 'bien-nhan',
+        taskId: opts.taskId || null,
+        note: opts.note || '',
+        sizeKB: uploaded.sizeKB,
+        driveFileId: uploaded.driveFileId,
+        fileName: uploaded.fileName,
+        mimeType: uploaded.mimeType,
+        webViewLink: uploaded.webViewLink,
+        thumbUrl: uploaded.thumbUrl,
+        fullUrl: uploaded.fullUrl,
+        downloadUrl: uploaded.downloadUrl
+      });
+      count += 1;
+    }
+    return { count };
+  }
+
+  function renderLocalFilePreview(file) {
+    if (file.type && file.type.startsWith('image/')) {
+      return `<img src="${URL.createObjectURL(file)}" alt="${esc(file.name)}" />`;
+    }
+    return `<div class="file-badge-tile" title="${esc(file.name)}">📄<span>PDF</span></div>`;
+  }
+
+  function openPhotoUploadModal(defaultTaskId = null, preselectedFiles = null) {
+    const state = Store.getState();
+    let chosenFiles = preselectedFiles ? Array.from(preselectedFiles).filter(isUploadableFile) : [];
+
+    openModal(
+      'Tải ảnh / giấy tờ lên Google Drive',
+      `
+        <div class="form-grid">
+          <div class="form-field full">
+            <label>Chọn file gốc (ảnh hoặc PDF, không nén) *</label>
+            <div class="upload-picker-row">
+              <label class="btn btn-outline btn-sm file-btn">
+                📎 Chọn file từ máy / điện thoại
+                <input type="file" id="mp-files" accept="image/*,.pdf" multiple hidden />
+              </label>
+              <span class="upload-count" id="mp-file-count">${chosenFiles.length ? `Đã chọn ${chosenFiles.length} file` : 'Chưa chọn file nào'}</span>
+            </div>
+            <div class="modal-photo-list mt-8" id="mp-preview"></div>
+          </div>
+          <div class="form-field">
+            <label>Tiêu đề (để trống sẽ lấy tên file)</label>
+            <input id="mp-title" class="input" placeholder="VD: Biên nhận cọc Thiên Ân đợt 1" value="${chosenFiles.length === 1 ? esc(stripFileExt(chosenFiles[0].name)) : ''}" />
+          </div>
+          <div class="form-field">
+            <label>Danh mục</label>
+            <select id="mp-cat" class="select">
+              ${(Data.PHOTO_CATEGORIES || []).map((c) => `<option value="${c.id}" ${c.id === 'bien-nhan' ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-field full">
+            <label>Gắn vào công việc (tùy chọn)</label>
+            <select id="mp-task" class="select">
+              ${buildTaskOptionsHtml(state, defaultTaskId)}
+            </select>
+          </div>
+          <div class="form-field full">
+            <label>Ghi chú</label>
+            <textarea id="mp-note" class="textarea" placeholder="VD: Đã cọc 5.000.000đ ngày 29/12/2026..."></textarea>
+          </div>
+        </div>
+      `,
+      `
+        <button class="btn btn-outline" id="m-cancel">Hủy</button>
+        <button class="btn btn-gold" id="m-save">Tải lên Drive</button>
+      `,
+      () => {
+        const previewEl = document.getElementById('mp-preview');
+        const countEl = document.getElementById('mp-file-count');
+        const titleEl = document.getElementById('mp-title');
+        const saveBtn = document.getElementById('m-save');
+
+        function renderPreviews() {
+          countEl.textContent = chosenFiles.length ? `Đã chọn ${chosenFiles.length} file` : 'Chưa chọn file nào';
+          previewEl.innerHTML = chosenFiles.map((file, i) => `
+            <div class="modal-photo-item">
+              ${renderLocalFilePreview(file)}
+              <button type="button" class="modal-photo-remove" data-rm-file="${i}" title="Bỏ file này">×</button>
+            </div>
+          `).join('');
+        }
+        renderPreviews();
+
+        previewEl.addEventListener('click', (e) => {
+          const rm = e.target.closest('[data-rm-file]');
+          if (!rm) return;
+          chosenFiles.splice(Number(rm.dataset.rmFile), 1);
+          renderPreviews();
+        });
+
+        document.getElementById('mp-files').addEventListener('change', (e) => {
+          const added = Array.from(e.target.files || []).filter(isUploadableFile);
+          if (added.length) {
+            chosenFiles = chosenFiles.concat(added);
+            if (chosenFiles.length === 1 && !titleEl.value.trim()) {
+              titleEl.value = stripFileExt(chosenFiles[0].name);
+            }
+            renderPreviews();
+          }
+          e.target.value = '';
+        });
+
+        document.getElementById('m-cancel').onclick = closeModal;
+        saveBtn.onclick = async () => {
+          if (!chosenFiles.length) { alert('Vui lòng chọn ít nhất 1 file.'); return; }
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Đang tải file gốc lên Drive...';
+          try {
+            const res = await saveUploadedFiles(chosenFiles, {
+              title: titleEl.value.trim(),
+              category: document.getElementById('mp-cat').value,
+              taskId: document.getElementById('mp-task').value || null,
+              note: document.getElementById('mp-note').value.trim()
+            });
+            closeModal();
+            toast(`Đã tải ${res.count} file gốc lên Google Drive!`);
+          } catch (err) {
+            toast(err && err.message ? err.message : 'Lỗi khi tải file lên Drive.', 'danger');
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Tải lên Drive';
+          }
+        };
+      }
+    );
+  }
+
+  function openPhotoEditModal(photoId) {
+    const state = Store.getState();
+    const p = (state.photos || []).find((x) => x.id === photoId);
+    if (!p) return;
+    const isImg = isPhotoItemImage(p);
+    const thumb = Media ? Media.getThumbUrl(p) : '';
+
+    openModal(
+      'Chỉnh sửa thông tin file',
+      `
+        <div class="form-grid">
+          <div class="form-field full" style="display:flex;justify-content:center;">
+            ${isImg && thumb
+              ? `<img class="modal-edit-preview" src="${esc(thumb)}" referrerpolicy="no-referrer" alt="${esc(p.title)}" />`
+              : `<div class="file-badge-tile" style="width:96px;height:96px;font-size:28px;">📄<span>PDF</span></div>`}
+          </div>
+          <div class="form-field">
+            <label>Tiêu đề *</label>
+            <input id="mpe-title" class="input" value="${esc(p.title)}" />
+          </div>
+          <div class="form-field">
+            <label>Danh mục</label>
+            <select id="mpe-cat" class="select">
+              ${(Data.PHOTO_CATEGORIES || []).map((c) => `<option value="${c.id}" ${p.category === c.id ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-field full">
+            <label>Gắn vào công việc</label>
+            <select id="mpe-task" class="select">
+              ${buildTaskOptionsHtml(state, p.taskId)}
+            </select>
+          </div>
+          <div class="form-field full">
+            <label>Ghi chú</label>
+            <textarea id="mpe-note" class="textarea">${esc(p.note || '')}</textarea>
+          </div>
+        </div>
+      `,
+      `
+        <button class="btn btn-outline" id="m-cancel">Hủy</button>
+        <button class="btn btn-gold" id="m-save">Lưu thay đổi</button>
+      `,
+      () => {
+        document.getElementById('m-cancel').onclick = closeModal;
+        document.getElementById('m-save').onclick = () => {
+          const title = document.getElementById('mpe-title').value.trim();
+          if (!title) { alert('Vui lòng nhập tiêu đề.'); return; }
+          Store.updatePhoto(p.id, {
+            title,
+            category: document.getElementById('mpe-cat').value,
+            taskId: document.getElementById('mpe-task').value || null,
+            note: document.getElementById('mpe-note').value.trim()
+          });
+          toast('Đã cập nhật thông tin file.');
+          closeModal();
+        };
+      }
+    );
+  }
+
+  function renderLightboxCurrent() {
+    const backdrop = document.getElementById('lightbox-backdrop');
+    const imgEl = document.getElementById('lightbox-img');
+    const capEl = document.getElementById('lightbox-caption');
+    const prevBtn = document.getElementById('lightbox-prev');
+    const nextBtn = document.getElementById('lightbox-next');
+    if (!backdrop || !imgEl || !capEl) return;
+
+    const items = ui.lightbox.items || [];
+    if (!items.length) {
+      closeLightbox();
+      return;
+    }
+    const idx = Math.max(0, Math.min(ui.lightbox.index, items.length - 1));
+    ui.lightbox.index = idx;
+    const item = items[idx];
+    const state = Store.getState();
+    const task = item.taskId ? state.tasks.find((t) => t.id === item.taskId) : null;
+    const cat = getPhotoCategory(item.category);
+
+    prevBtn.classList.toggle('hidden', items.length <= 1);
+    nextBtn.classList.toggle('hidden', items.length <= 1);
+
+    const fullUrl = Media ? Media.getFullUrl(item) : '';
+    const fallbackUrl = Media ? Media.getFallbackFullUrl(item) : '';
+    const viewUrl = Media ? Media.getViewUrl(item) : '';
+    const downloadUrl = Media ? Media.getDownloadUrl(item) : '';
+
+    imgEl.alt = item.title || '';
+    imgEl.referrerPolicy = 'no-referrer';
+    imgEl.onerror = () => {
+      if (fallbackUrl && imgEl.src !== fallbackUrl) {
+        imgEl.src = fallbackUrl;
+      }
+    };
+    imgEl.src = fullUrl || fallbackUrl || '';
+
+    capEl.innerHTML = `
+      <div class="lb-title">${esc(item.title || 'Ảnh')}</div>
+      <div class="lb-meta">
+        <span class="pill ${cat.pill}">${esc(cat.label)}</span>
+        <span>${formatDateTimeVN(item.createdAt)}${item.sizeKB ? ` · ${formatFileSize(item.sizeKB)}` : ''}</span>
+        ${task ? `<span>· 📌 ${esc(task.title)}</span>` : ''}
+        <span>· ${idx + 1}/${items.length}</span>
+      </div>
+      ${item.note ? `<div class="lb-note">${esc(item.note)}</div>` : ''}
+      <div class="lb-actions">
+        ${viewUrl ? `<a class="btn btn-outline btn-xs" href="${esc(viewUrl)}" target="_blank" rel="noopener">Mở trên Drive ↗</a>` : ''}
+        ${downloadUrl ? `<a class="btn btn-outline btn-xs" href="${esc(downloadUrl)}" target="_blank" rel="noopener">↓ Tải file gốc</a>` : ''}
+      </div>
+    `;
+  }
+
+  function openLightbox(items, startIndex = 0) {
+    if (!items || !items.length) return;
+    ui.lightbox = { items: items.slice(), index: startIndex };
+    document.getElementById('lightbox-backdrop').classList.remove('hidden');
+    renderLightboxCurrent();
+  }
+
+  function closeLightbox() {
+    const backdrop = document.getElementById('lightbox-backdrop');
+    if (backdrop) backdrop.classList.add('hidden');
+  }
+
   function openTaskModal(taskId, defaultPhaseId) {
     const state = Store.getState();
     const t = taskId ? state.tasks.find((x) => x.id === taskId) : null;
     const isEdit = Boolean(t);
     const val = t || { phaseId: defaultPhaseId || 'p1', title: '', dueDate: '2027-06-01', owner: '2 Bên', status: 'todo', critical: false, note: '', tags: [] };
+    const stagedFiles = [];
 
     openModal(
       isEdit ? 'Sửa công việc' : 'Thêm công việc mới',
@@ -921,7 +1476,7 @@
           <div class="form-field">
             <label>Giai đoạn</label>
             <select id="m-phase" class="select">
-              ${Data.PHASES.map((p) => `<option value="${p.id}" ${val.phaseId === p.id ? 'selected' : ''}>${esc(p.shortTitle)}</option>`).join('')}
+              ${getOrderedPhases(state).map((p) => `<option value="${p.id}" ${val.phaseId === p.id ? 'selected' : ''}>${esc(p.shortTitle)}</option>`).join('')}
             </select>
           </div>
           <div class="form-field">
@@ -949,6 +1504,17 @@
             <label>Ghi chú</label>
             <textarea id="m-note" class="textarea">${esc(val.note || '')}</textarea>
           </div>
+          <div class="form-field full">
+            <label>Ảnh / PDF đính kèm (lưu file gốc lên Drive)</label>
+            <div class="modal-photo-list" id="m-task-photos"></div>
+            <div class="upload-picker-row mt-8">
+              <label class="btn btn-outline btn-sm file-btn">
+                📎 Thêm ảnh / PDF...
+                <input type="file" id="m-task-files" accept="image/*,.pdf" multiple hidden />
+              </label>
+              <span class="upload-count" id="m-task-upload-status"></span>
+            </div>
+          </div>
         </div>
       `,
       `
@@ -956,8 +1522,81 @@
         <button class="btn btn-gold" id="m-save">${isEdit ? 'Lưu thay đổi' : 'Thêm công việc'}</button>
       `,
       () => {
+        const listEl = document.getElementById('m-task-photos');
+        const statusEl = document.getElementById('m-task-upload-status');
+
+        function renderModalTaskPhotos() {
+          const existing = isEdit ? getTaskPhotos(Store.getState(), t.id) : [];
+          let imgIdx = 0;
+          const existingHtml = existing.map((ph) => {
+            const isImg = isPhotoItemImage(ph);
+            const thumb = Media ? Media.getThumbUrl(ph) : '';
+            const viewUrl = Media ? Media.getViewUrl(ph) : '';
+            const curIdx = isImg && thumb ? imgIdx++ : -1;
+            return `
+              <div class="modal-photo-item">
+                ${isImg && thumb
+                  ? `<img src="${esc(thumb)}" referrerpolicy="no-referrer" data-modal-preview-idx="${curIdx}" alt="${esc(ph.title)}" title="${esc(ph.title)}" />`
+                  : `<a class="file-badge-tile" href="${esc(viewUrl || '#')}" target="_blank" rel="noopener" title="${esc(ph.title)}">📄<span>PDF</span></a>`}
+                <button type="button" class="modal-photo-remove" data-modal-del-photo="${esc(ph.id)}" title="Xóa file">×</button>
+              </div>
+            `;
+          }).join('');
+          const stagedHtml = stagedFiles.map((file, i) => `
+            <div class="modal-photo-item">
+              ${renderLocalFilePreview(file)}
+              <button type="button" class="modal-photo-remove" data-modal-rm-staged="${i}" title="Bỏ file">×</button>
+            </div>
+          `).join('');
+          listEl.innerHTML = existingHtml + stagedHtml || '<span class="muted-small">Chưa có file nào đính kèm.</span>';
+        }
+        renderModalTaskPhotos();
+
+        listEl.addEventListener('click', (e) => {
+          const del = e.target.closest('[data-modal-del-photo]');
+          if (del) {
+            if (confirm('Xóa file này?')) {
+              Store.deletePhoto(del.dataset.modalDelPhoto);
+              renderModalTaskPhotos();
+            }
+            return;
+          }
+          const rmStaged = e.target.closest('[data-modal-rm-staged]');
+          if (rmStaged) {
+            stagedFiles.splice(Number(rmStaged.dataset.modalRmStaged), 1);
+            renderModalTaskPhotos();
+            return;
+          }
+          const prev = e.target.closest('[data-modal-preview-idx]');
+          if (prev && isEdit) {
+            openLightbox(getTaskPhotos(Store.getState(), t.id).filter(isPhotoItemImage), Number(prev.dataset.modalPreviewIdx));
+          }
+        });
+
+        document.getElementById('m-task-files').addEventListener('change', async (e) => {
+          const added = Array.from(e.target.files || []).filter(isUploadableFile);
+          e.target.value = '';
+          if (!added.length) return;
+          if (isEdit) {
+            statusEl.textContent = 'Đang tải file gốc lên Drive...';
+            try {
+              const res = await saveUploadedFiles(added, { category: 'bien-nhan', taskId: t.id });
+              statusEl.textContent = `Đã tải ${res.count} file lên Drive`;
+              renderModalTaskPhotos();
+              toast(`Đã thêm ${res.count} file gốc lên Google Drive.`);
+            } catch (err) {
+              statusEl.textContent = '';
+              toast(err && err.message ? err.message : 'Lỗi tải file lên Drive.', 'danger');
+            }
+          } else {
+            stagedFiles.push(...added);
+            statusEl.textContent = `${stagedFiles.length} file sẽ tải lên Drive khi tạo việc`;
+            renderModalTaskPhotos();
+          }
+        });
+
         document.getElementById('m-cancel').onclick = closeModal;
-        document.getElementById('m-save').onclick = () => {
+        document.getElementById('m-save').onclick = async () => {
           const title = document.getElementById('m-title').value.trim();
           if (!title) { alert('Vui lòng nhập tên công việc.'); return; }
           const patch = {
@@ -970,9 +1609,24 @@
             note: document.getElementById('m-note').value.trim(),
             tags: val.tags || []
           };
-          if (isEdit) { Store.updateTask(t.id, patch); toast('Đã cập nhật công việc.'); }
-          else { Store.addTask(patch); toast('Đã thêm công việc mới.'); }
-          closeModal();
+          if (isEdit) {
+            Store.updateTask(t.id, patch);
+            toast('Đã cập nhật công việc.');
+            closeModal();
+          } else {
+            const created = Store.addTask(patch);
+            if (stagedFiles.length && created && created.id) {
+              try {
+                const res = await saveUploadedFiles(stagedFiles, { category: 'bien-nhan', taskId: created.id });
+                toast(`Đã thêm công việc và tải ${res.count} file gốc lên Drive.`);
+              } catch (err) {
+                toast('Đã tạo việc nhưng lỗi tải file: ' + (err.message || ''), 'warning');
+              }
+            } else {
+              toast('Đã thêm công việc mới.');
+            }
+            closeModal();
+          }
         };
       }
     );
@@ -1244,6 +1898,14 @@
             <label>Số khách chuẩn mỗi bàn</label>
             <input id="ms-per" type="number" min="6" max="12" class="input" value="${Number(s.guestsPerTable) || 10}" />
           </div>
+          <div class="form-field full">
+            <label>URL Google Apps Script (upload file gốc lên Google Drive)</label>
+            <input id="ms-drive-url" type="url" class="input" value="${esc(s.driveScriptUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" />
+          </div>
+          <div class="form-field full">
+            <label>Mã bí mật Apps Script (tùy chọn — khớp SECRET_TOKEN)</label>
+            <input id="ms-drive-secret" type="text" class="input" value="${esc(s.driveSecret || '')}" placeholder="Để trống nếu không đặt mã" />
+          </div>
         </div>
       `,
       `
@@ -1262,7 +1924,9 @@
             targetBudget: Number(document.getElementById('ms-budget').value) || 0,
             plannedTablesNhaGai: Number(document.getElementById('ms-t2').value) || 25,
             plannedTablesThienAn: Number(document.getElementById('ms-t3').value) || 35,
-            guestsPerTable: Number(document.getElementById('ms-per').value) || 10
+            guestsPerTable: Number(document.getElementById('ms-per').value) || 10,
+            driveScriptUrl: document.getElementById('ms-drive-url').value.trim(),
+            driveSecret: document.getElementById('ms-drive-secret').value.trim()
           });
           toast('Đã lưu cài đặt.');
           closeModal();
@@ -1284,6 +1948,7 @@
     renderGuests();
     renderBudget();
     renderVenues();
+    renderPhotos();
   }
 
   // ========================================================================
@@ -1349,6 +2014,32 @@
       if (e.target.id === 'modal-backdrop') closeModal();
     });
 
+    // Lightbox close & navigation
+    document.getElementById('lightbox-close').addEventListener('click', closeLightbox);
+    document.getElementById('lightbox-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'lightbox-backdrop') closeLightbox();
+    });
+    document.getElementById('lightbox-prev').addEventListener('click', () => {
+      ui.lightbox.index = (ui.lightbox.index - 1 + ui.lightbox.items.length) % ui.lightbox.items.length;
+      renderLightboxCurrent();
+    });
+    document.getElementById('lightbox-next').addEventListener('click', () => {
+      ui.lightbox.index = (ui.lightbox.index + 1) % ui.lightbox.items.length;
+      renderLightboxCurrent();
+    });
+    document.addEventListener('keydown', (e) => {
+      const lb = document.getElementById('lightbox-backdrop');
+      if (!lb || lb.classList.contains('hidden')) return;
+      if (e.key === 'Escape') closeLightbox();
+      else if (e.key === 'ArrowLeft' && ui.lightbox.items.length > 1) {
+        ui.lightbox.index = (ui.lightbox.index - 1 + ui.lightbox.items.length) % ui.lightbox.items.length;
+        renderLightboxCurrent();
+      } else if (e.key === 'ArrowRight' && ui.lightbox.items.length > 1) {
+        ui.lightbox.index = (ui.lightbox.index + 1) % ui.lightbox.items.length;
+        renderLightboxCurrent();
+      }
+    });
+
     // Delegated clicks on main content
     document.querySelector('.main-content').addEventListener('click', (e) => {
       const t = e.target;
@@ -1357,6 +2048,68 @@
       if (t.closest('#btn-toggle-alerts')) { ui.showAllAlerts = !ui.showAllAlerts; renderDashboard(Alerts.evaluate(Store.getState())); return; }
       if (t.closest('#btn-toggle-charts')) { ui.showCharts = !ui.showCharts; renderDashboard(Alerts.evaluate(Store.getState())); return; }
       if (t.closest('#btn-jump-tasks')) { navigateTo('phases'); return; }
+
+      // Phase reorder (must be checked BEFORE accordion toggle)
+      const pm = t.closest('[data-phase-move]');
+      if (pm) {
+        e.stopPropagation();
+        if (!pm.disabled) {
+          Store.movePhase(pm.dataset.phaseMove, Number(pm.dataset.dir));
+        }
+        return;
+      }
+
+      // Task reorder buttons
+      const tm = t.closest('[data-task-move]');
+      if (tm) {
+        e.stopPropagation();
+        if (!tm.disabled) {
+          Store.moveTaskInPhase(tm.dataset.taskMove, Number(tm.dataset.dir));
+        }
+        return;
+      }
+
+      // Photo buttons & lightbox triggers
+      if (t.closest('#btn-open-drive-settings')) {
+        openSettingsModal();
+        return;
+      }
+      if (t.closest('#btn-upload-photo') || t.closest('#btn-upload-photo-empty')) {
+        openPhotoUploadModal(null);
+        return;
+      }
+      const tu = t.closest('[data-task-upload]');
+      if (tu) {
+        openPhotoUploadModal(tu.dataset.taskUpload);
+        return;
+      }
+      const lbt = t.closest('[data-lightbox-task]');
+      if (lbt) {
+        const photos = getTaskPhotos(Store.getState(), lbt.dataset.lightboxTask).filter(isPhotoItemImage);
+        openLightbox(photos, Number(lbt.dataset.lightboxIdx) || 0);
+        return;
+      }
+      const lbg = t.closest('[data-lightbox-gallery]');
+      if (lbg) {
+        const allFiltered = getFilteredPhotos(Store.getState());
+        const targetItem = allFiltered[Number(lbg.dataset.lightboxGallery) || 0];
+        const imgItems = allFiltered.filter(isPhotoItemImage);
+        const startIdx = targetItem ? Math.max(0, imgItems.findIndex((x) => x.id === targetItem.id)) : 0;
+        openLightbox(imgItems, startIdx);
+        return;
+      }
+      const pc = t.closest('[data-photo-cat]');
+      if (pc) { ui.photoFilter.category = pc.dataset.photoCat; renderPhotos(); return; }
+      const pe = t.closest('[data-photo-edit]');
+      if (pe) { openPhotoEditModal(pe.dataset.photoEdit); return; }
+      const pd = t.closest('[data-photo-del]');
+      if (pd) {
+        if (confirm('Xóa ảnh này khỏi kế hoạch cưới?')) {
+          Store.deletePhoto(pd.dataset.photoDel);
+          toast('Đã xóa ảnh.');
+        }
+        return;
+      }
 
       // Task filter pills
       const tf = t.closest('[data-task-filter]');
@@ -1480,6 +2233,18 @@
 
       // Task filters
       if (t.id === 'task-owner') { ui.taskFilter.owner = t.value; renderPhases(); return; }
+      if (t.id === 'task-sort') { ui.taskSort = t.value; renderPhases(); return; }
+
+      // Photo filters & dropzone file input
+      if (t.id === 'photo-source') { ui.photoFilter.source = t.value; renderPhotos(); return; }
+      if (t.id === 'photo-dropzone-input') {
+        const files = t.files;
+        if (files && files.length) {
+          openPhotoUploadModal(null, files);
+        }
+        t.value = '';
+        return;
+      }
 
       // Guest filters
       if (t.id === 'g-side') { ui.guestFilter.side = t.value; renderGuests(); return; }
@@ -1509,7 +2274,83 @@
         renderGuests();
         const el = document.getElementById('g-search');
         if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+        return;
       }
+      if (t.id === 'photo-search') {
+        ui.photoFilter.search = t.value;
+        const pos = t.selectionStart;
+        renderPhotos();
+        const el = document.getElementById('photo-search');
+        if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+      }
+    });
+
+    // HTML5 Drag & Drop for task reordering and photo dropzone
+    const mainEl = document.querySelector('.main-content');
+    mainEl.addEventListener('dragstart', (e) => {
+      const row = e.target.closest('[data-task-drag-id]');
+      if (!row) return;
+      draggedTaskId = row.dataset.taskDragId;
+      row.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', draggedTaskId);
+      }
+    });
+
+    mainEl.addEventListener('dragover', (e) => {
+      const dz = e.target.closest('#photo-dropzone');
+      if (dz && e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+        e.preventDefault();
+        dz.classList.add('dragover');
+        return;
+      }
+      const row = e.target.closest('[data-task-drag-id]');
+      if (!row || !draggedTaskId || row.dataset.taskDragId === draggedTaskId) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      const rect = row.getBoundingClientRect();
+      const isBefore = (e.clientY - rect.top) < rect.height / 2;
+      row.classList.toggle('drag-over-top', isBefore);
+      row.classList.toggle('drag-over-bottom', !isBefore);
+    });
+
+    mainEl.addEventListener('dragleave', (e) => {
+      const dz = e.target.closest('#photo-dropzone');
+      if (dz) dz.classList.remove('dragover');
+      const row = e.target.closest('[data-task-drag-id]');
+      if (row) {
+        row.classList.remove('drag-over-top', 'drag-over-bottom');
+      }
+    });
+
+    mainEl.addEventListener('drop', (e) => {
+      const dz = e.target.closest('#photo-dropzone');
+      if (dz && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        e.preventDefault();
+        dz.classList.remove('dragover');
+        openPhotoUploadModal(null, e.dataTransfer.files);
+        return;
+      }
+      const row = e.target.closest('[data-task-drag-id]');
+      if (!row || !draggedTaskId) return;
+      e.preventDefault();
+      const targetId = row.dataset.taskDragId;
+      const rect = row.getBoundingClientRect();
+      const position = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
+      row.classList.remove('drag-over-top', 'drag-over-bottom');
+      const srcId = draggedTaskId;
+      draggedTaskId = null;
+      if (srcId && targetId && srcId !== targetId) {
+        Store.reorderTask(srcId, targetId, position);
+      }
+    });
+
+    mainEl.addEventListener('dragend', () => {
+      draggedTaskId = null;
+      mainEl.querySelectorAll('.dragging, .drag-over-top, .drag-over-bottom').forEach((el) => {
+        el.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom');
+      });
     });
   }
 

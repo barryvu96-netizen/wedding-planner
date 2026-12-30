@@ -81,6 +81,10 @@
         <span class="tab-label">Nhà hàng &amp; HĐ</span>
         <span class="tab-badge warn" id="badge-contract">0/22</span>
       </button>
+      <button class="nav-tab" data-tab="photos">
+        <span class="tab-label">Ảnh &amp; Giấy tờ</span>
+        <span class="tab-badge" id="badge-photos">0</span>
+      </button>
     </nav>
 
     <!-- SAVE STATUS BAR -->
@@ -98,6 +102,7 @@
       <section class="tab-panel" id="panel-guests"></section>
       <section class="tab-panel" id="panel-budget"></section>
       <section class="tab-panel" id="panel-venues"></section>
+      <section class="tab-panel" id="panel-photos"></section>
     </main>
 
     <!-- FOOTER -->
@@ -119,6 +124,17 @@
     </div>
   </div>
 
+  <!-- LIGHTBOX FOR PHOTO PREVIEW -->
+  <div class="lightbox-backdrop hidden no-print" id="lightbox-backdrop" role="dialog" aria-modal="true" aria-label="Xem ảnh">
+    <button class="lightbox-close" id="lightbox-close" type="button" aria-label="Đóng">×</button>
+    <button class="lightbox-nav prev" id="lightbox-prev" type="button" aria-label="Ảnh trước">‹</button>
+    <div class="lightbox-stage">
+      <img id="lightbox-img" alt="" />
+      <div class="lightbox-caption" id="lightbox-caption"></div>
+    </div>
+    <button class="lightbox-nav next" id="lightbox-next" type="button" aria-label="Ảnh sau">›</button>
+  </div>
+
   <!-- FIREBASE COMPAT SDK (Auth + Firestore realtime shared storage) -->
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
@@ -127,6 +143,7 @@
 
   <!-- CLASSIC SCRIPTS (file:// safe, zero build step) -->
   <script src="js/data.js"></script>
+  <script src="js/media.js"></script>
   <script src="js/store.js"></script>
   <script src="js/alerts.js"></script>
   <script src="js/charts.js"></script>

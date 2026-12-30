@@ -160,7 +160,7 @@ window.WeddingStore = (function () {
         }
 
         if (isValidState(remoteState)) {
-          state = remoteState;
+          state = normalizeState(remoteState);
           saveLocalOnly();
           setSyncStatus('synced', `Đã đồng bộ từ Cloud lúc ${new Date().toLocaleTimeString('vi-VN')}`);
           emit();
@@ -260,6 +260,58 @@ window.WeddingStore = (function () {
     }
   }
 
+  function normalizeState(s) {
+    if (!s || typeof s !== 'object') return s;
+    if (!Array.isArray(s.photos)) {
+      s.photos = [];
+    }
+
+    const validPhaseIds = (window.WeddingData && Array.isArray(window.WeddingData.PHASES))
+      ? window.WeddingData.PHASES.map((p) => p.id)
+      : [];
+    const seen = new Set();
+    const normalizedOrder = [];
+    if (Array.isArray(s.phaseOrder)) {
+      s.phaseOrder.forEach((id) => {
+        if (validPhaseIds.includes(id) && !seen.has(id)) {
+          seen.add(id);
+          normalizedOrder.push(id);
+        }
+      });
+    }
+    validPhaseIds.forEach((id) => {
+      if (!seen.has(id)) {
+        seen.add(id);
+        normalizedOrder.push(id);
+      }
+    });
+    s.phaseOrder = normalizedOrder;
+
+    // Đảm bảo mọi task đều có thuộc tính order (số nguyên liên tiếp theo từng giai đoạn)
+    const byPhase = {};
+    s.tasks.forEach((t) => {
+      const pid = t.phaseId || 'p1';
+      if (!byPhase[pid]) byPhase[pid] = [];
+      byPhase[pid].push(t);
+    });
+    Object.keys(byPhase).forEach((pid) => {
+      const list = byPhase[pid];
+      const needsInit = list.some((t) => typeof t.order !== 'number' || !Number.isFinite(t.order));
+      if (needsInit) {
+        list.sort((a, b) => {
+          const ao = typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Infinity;
+          const bo = typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Infinity;
+          if (ao !== bo) return ao - bo;
+          return String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999'));
+        });
+        list.forEach((t, idx) => {
+          t.order = idx;
+        });
+      }
+    });
+    return s;
+  }
+
   function load() {
     storageAvailable = testStorage();
     let loadedFromLocal = false;
@@ -269,7 +321,7 @@ window.WeddingStore = (function () {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (isValidState(parsed)) {
-            state = parsed;
+            state = normalizeState(parsed);
             loadedFromLocal = true;
           }
         }
@@ -278,7 +330,7 @@ window.WeddingStore = (function () {
       }
     }
     if (!loadedFromLocal) {
-      state = window.WeddingData.createDefaultState();
+      state = normalizeState(window.WeddingData.createDefaultState());
       state.updatedAt = new Date().toISOString();
       saveLocalOnly();
     }
@@ -328,7 +380,7 @@ window.WeddingStore = (function () {
   }
 
   function resetToDefault() {
-    state = window.WeddingData.createDefaultState();
+    state = normalizeState(window.WeddingData.createDefaultState());
     save(true);
   }
 
@@ -357,7 +409,7 @@ window.WeddingStore = (function () {
             reject(new Error('File JSON không đúng định dạng của Wedding Planner.'));
             return;
           }
-          state = parsed;
+          state = normalizeState(parsed);
           save(true);
           resolve(state);
         } catch (err) {
@@ -375,22 +427,151 @@ window.WeddingStore = (function () {
     save(true);
   }
 
+  function getPhaseTasksSorted(phaseId) {
+    return state.tasks
+      .filter((t) => t.phaseId === phaseId)
+      .sort((a, b) => {
+        const ao = typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Infinity;
+        const bo = typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Infinity;
+        if (ao !== bo) return ao - bo;
+        return String(a.dueDate || '9999').localeCompare(String(b.dueDate || '9999'));
+      });
+  }
+
   function addTask(task) {
-    state.tasks.push({ ...task, id: genId('t') });
+    const phaseTasks = state.tasks.filter((t) => t.phaseId === task.phaseId);
+    const maxOrder = phaseTasks.reduce((m, t) => {
+      const o = typeof t.order === 'number' && Number.isFinite(t.order) ? t.order : -1;
+      return Math.max(m, o);
+    }, -1);
+    const created = { ...task, id: genId('t'), order: maxOrder + 1 };
+    state.tasks.push(created);
     save(true);
+    return created;
   }
 
   function updateTask(id, patch) {
     const idx = state.tasks.findIndex((t) => t.id === id);
     if (idx !== -1) {
-      state.tasks[idx] = { ...state.tasks[idx], ...patch };
+      const prevPhase = state.tasks[idx].phaseId;
+      const nextPhase = patch.phaseId || prevPhase;
+      let nextOrder = state.tasks[idx].order;
+      if (nextPhase !== prevPhase && typeof patch.order !== 'number') {
+        const targetTasks = state.tasks.filter((t) => t.phaseId === nextPhase);
+        const maxOrder = targetTasks.reduce((m, t) => {
+          const o = typeof t.order === 'number' && Number.isFinite(t.order) ? t.order : -1;
+          return Math.max(m, o);
+        }, -1);
+        nextOrder = maxOrder + 1;
+      }
+      state.tasks[idx] = { ...state.tasks[idx], ...patch, order: typeof patch.order === 'number' ? patch.order : nextOrder };
       save(true);
     }
   }
 
   function deleteTask(id) {
     state.tasks = state.tasks.filter((t) => t.id !== id);
+    if (Array.isArray(state.photos)) {
+      state.photos.forEach((p) => {
+        if (p.taskId === id) p.taskId = null;
+      });
+    }
     save(true);
+  }
+
+  function moveTaskInPhase(taskId, delta) {
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    const list = getPhaseTasksSorted(task.phaseId);
+    const idx = list.findIndex((t) => t.id === taskId);
+    const targetIdx = idx + delta;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= list.length) return;
+    const [moved] = list.splice(idx, 1);
+    list.splice(targetIdx, 0, moved);
+    list.forEach((t, i) => {
+      t.order = i;
+    });
+    save(true);
+  }
+
+  function reorderTask(draggedId, targetId, position) {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+    const dragged = state.tasks.find((t) => t.id === draggedId);
+    const target = state.tasks.find((t) => t.id === targetId);
+    if (!dragged || !target) return;
+
+    const oldPhaseId = dragged.phaseId;
+    const newPhaseId = target.phaseId;
+    dragged.phaseId = newPhaseId;
+
+    const targetList = getPhaseTasksSorted(newPhaseId).filter((t) => t.id !== draggedId);
+    let insertIdx = targetList.findIndex((t) => t.id === targetId);
+    if (insertIdx === -1) insertIdx = targetList.length;
+    else if (position === 'after') insertIdx += 1;
+
+    targetList.splice(insertIdx, 0, dragged);
+    targetList.forEach((t, i) => {
+      t.order = i;
+    });
+
+    if (oldPhaseId !== newPhaseId) {
+      getPhaseTasksSorted(oldPhaseId).forEach((t, i) => {
+        t.order = i;
+      });
+    }
+    save(true);
+  }
+
+  function movePhase(phaseId, delta) {
+    normalizeState(state);
+    const idx = state.phaseOrder.indexOf(phaseId);
+    const targetIdx = idx + delta;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= state.phaseOrder.length) return;
+    const [moved] = state.phaseOrder.splice(idx, 1);
+    state.phaseOrder.splice(targetIdx, 0, moved);
+    save(true);
+  }
+
+  function addPhoto(meta) {
+    if (!Array.isArray(state.photos)) state.photos = [];
+    const created = {
+      id: meta.id || genId('img'),
+      title: meta.title || meta.fileName || 'File không tên',
+      category: meta.category || 'khac',
+      taskId: meta.taskId || null,
+      note: meta.note || '',
+      createdAt: meta.createdAt || new Date().toISOString(),
+      sizeKB: Number(meta.sizeKB) || 0,
+      driveFileId: meta.driveFileId || '',
+      fileName: meta.fileName || '',
+      mimeType: meta.mimeType || '',
+      webViewLink: meta.webViewLink || '',
+      thumbUrl: meta.thumbUrl || '',
+      fullUrl: meta.fullUrl || '',
+      downloadUrl: meta.downloadUrl || ''
+    };
+    state.photos.unshift(created);
+    save(true);
+    return created;
+  }
+
+  function updatePhoto(id, patch) {
+    if (!Array.isArray(state.photos)) return;
+    const idx = state.photos.findIndex((p) => p.id === id);
+    if (idx !== -1) {
+      state.photos[idx] = { ...state.photos[idx], ...patch };
+      save(true);
+    }
+  }
+
+  function deletePhoto(id) {
+    if (!Array.isArray(state.photos)) return;
+    const target = state.photos.find((p) => p.id === id);
+    state.photos = state.photos.filter((p) => p.id !== id);
+    save(true);
+    if (target && target.driveFileId && window.WeddingMedia && typeof window.WeddingMedia.deleteFromDrive === 'function') {
+      window.WeddingMedia.deleteFromDrive(target.driveFileId, state.settings);
+    }
   }
 
   function addGuest(guest) {
@@ -475,6 +656,12 @@ window.WeddingStore = (function () {
     addTask,
     updateTask,
     deleteTask,
+    moveTaskInPhase,
+    reorderTask,
+    movePhase,
+    addPhoto,
+    updatePhoto,
+    deletePhoto,
     addGuest,
     updateGuest,
     deleteGuest,

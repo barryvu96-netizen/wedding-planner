@@ -19,7 +19,9 @@ window.WeddingData = (function () {
     targetBudget: 300000000,
     plannedTablesNhaGai: 25,
     plannedTablesThienAn: 35,
-    guestsPerTable: 10
+    guestsPerTable: 10,
+    driveScriptUrl: '',
+    driveSecret: ''
   };
 
   const PHASES = [
@@ -374,12 +376,31 @@ window.WeddingData = (function () {
     { id: 'v12', name: 'Chưa chốt', role: 'In thiệp cưới', phone: '', price: 0, deposit: 0, status: 'chua-tim', critical: false, note: 'Tách rõ thiệp 04/09 & 12/09.' }
   ];
 
+  const PHOTO_CATEGORIES = [
+    { id: 'bien-nhan', label: 'Biên nhận & Cọc', pill: 'pill-gold' },
+    { id: 'hop-dong', label: 'Hợp đồng', pill: 'pill-groom' },
+    { id: 'y-tuong', label: 'Ý tưởng & Decor', pill: 'pill-bride' },
+    { id: 'trang-phuc', label: 'Trang phục & Nhẫn', pill: 'pill-info' },
+    { id: 'phap-ly', label: 'Nhà thờ & Pháp lý', pill: 'pill-warning' },
+    { id: 'khac', label: 'Khác', pill: 'pill-neutral' }
+  ];
+
   function createDefaultState() {
+    const tasks = JSON.parse(JSON.stringify(DEFAULT_TASKS));
+    const phaseCounters = {};
+    tasks.forEach((t) => {
+      const idx = phaseCounters[t.phaseId] || 0;
+      t.order = idx;
+      phaseCounters[t.phaseId] = idx + 1;
+    });
+
     return {
       version: 1,
       updatedAt: new Date().toISOString(),
       settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
-      tasks: JSON.parse(JSON.stringify(DEFAULT_TASKS)),
+      phaseOrder: PHASES.map((p) => p.id),
+      tasks,
+      photos: [],
       guests: JSON.parse(JSON.stringify(DEFAULT_GUESTS)),
       contractChecklist: JSON.parse(JSON.stringify(DEFAULT_CONTRACT_CHECKLIST)),
       budget: JSON.parse(JSON.stringify(DEFAULT_BUDGET)),
@@ -390,6 +411,7 @@ window.WeddingData = (function () {
   return {
     DEFAULT_SETTINGS,
     PHASES,
+    PHOTO_CATEGORIES,
     JOURNEY_MILESTONES,
     OWNERS,
     RUN_OF_SHOW,
